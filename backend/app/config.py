@@ -98,8 +98,8 @@ class AgentConfig(BaseModel):
     tutor: str = Field("", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     thinking: str = "medium"  # prime-agent's --thinking level
     # "provider/model" that answers when the Claude API is out of credit (or has no key): openai-codex/... is
-    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (docs/agent.md). "" for none. It's also
-    # in the dashboard's model menu, to use on purpose.
+    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (docs/agent.md). "" for none. Once it's
+    # signed in, it's also in the dashboard's model menu, to use on purpose.
     backup: str = Field("openai-codex/gpt-6.2-sol", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     # More "provider/model"s for the model menu, to pick on purpose (they never stand in for Claude).
     extra: list[Annotated[str, Field(pattern=r"^[\w.-]+/[\w./-]+$")]] = Field(default_factory=list)

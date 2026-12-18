@@ -130,7 +130,7 @@ with a browser and prime-agent ([its installer](https://app.primeintellect.ai/pr
 `PRIME_AGENT_CODING_AGENT_DIR=~/chatgpt-login prime-agent --no-session`, type `/login`, choose ChatGPT
 Plus/Pro, sign in, and `/quit`. Then copy the `openai-codex` entry of `~/chatgpt-login/auth.json` into
 `data/agent-home/.prime/agent/auth.json` (keep it mode 600) and delete `~/chatgpt-login`. Until then the
-backup never stands in, and a ChatGPT pick says it needs signing in. The subscription's usage limits apply,
+backup never stands in and isn't in **Models**, and a ChatGPT model you list or pick says it needs signing in. The subscription's usage limits apply,
 and its answers count as free in the month's total.
 
 **[&Tutor v0.2](https://ampersand.humansand.ai/docs/)** and **&Tutor v0.1** (Humans& Ampersand) are

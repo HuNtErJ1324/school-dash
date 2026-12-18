@@ -320,7 +320,7 @@ sources:
 
 
 # What a config.yaml adds to offer every kind of model: a ChatGPT tutor, another ChatGPT model and Ampersand's tutor.
-# Out of the box the menu is Claude and the ChatGPT backup only.
+# Out of the box the menu is Claude, and the ChatGPT backup once prime-agent is signed in to it.
 ALL_MODELS = """
 agent:
   tutor: openai-codex/gpt-6.3-astra

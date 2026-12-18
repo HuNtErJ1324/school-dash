@@ -62,8 +62,8 @@ agent:
   # ampersand: ampersand-tutor-v0.2 # also keeps &Tutor v0.1 available for older chats
   ampersand: ""
   ampersand_effort: high # low, high or max: its reasoning budget per reply (8k, 16k, 32k tokens)
-  # Claude, the backup, the extras and Ampersand are all in the dashboard's Models menu (top right): one pick for plans
-  # and briefs, one for tutoring chats, and each Tutor session can switch.
+  # Claude, the backup (once signed in), the extras and Ampersand are all in the dashboard's Models menu (top right):
+  # one pick for plans and briefs, one for tutoring chats, and each Tutor session can switch.
 
 # The day's plan, made every morning (and whenever you press Plan again).
 planner:

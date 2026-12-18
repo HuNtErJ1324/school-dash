@@ -128,9 +128,15 @@ class Assistant:
                 for m in (Plan, Brief, Message)
             )  # fmt: skip
         models = []
-        for c in choices(self.config.agent):
-            error = problem(health, self.config.agent.backup, c.id)
-            fallback = self.config.agent.backup if not error and c.provider == "anthropic" and not health.get("api_key") else None
+        agent = self.config.agent
+        # Claude, what config.yaml lists on purpose, and the picks are in the menu even when they can't run yet, with
+        # what to set up. The backup comes with every config, so it's offered only once it could stand in: signed in.
+        wanted = {f"anthropic/{agent.model}", agent.tutor, *agent.extra, self.picks.agent, self.picks.tutor}
+        for c in choices(agent):
+            error = problem(health, agent.backup, c.id)
+            if error and c.id == agent.backup and c.id not in wanted:
+                continue
+            fallback = agent.backup if not error and c.provider == "anthropic" and not health.get("api_key") else None
             models.append({"id": c.id, "label": c.label, "text_only": c.text_only,
                            "available": error is None, "problem": error, "fallback": fallback})  # fmt: skip
         ampersand = any(m["available"] and m["id"].startswith(AMPERSAND + "/") for m in models)

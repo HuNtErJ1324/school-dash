@@ -120,6 +120,28 @@ def test_model_availability_distinguishes_the_backup_from_a_direct_login(client)
     assert not status["ready"] and not any(m["available"] or m["fallback"] for m in status["models"])
 
 
+@pytest.fixture
+def out_of_the_box(tmp_path):
+    yield from serve(tmp_path, CONFIG)
+
+
+def test_the_backup_is_offered_once_it_could_stand_in(out_of_the_box):
+    client = out_of_the_box
+    # Without a ChatGPT sign-in, the menu is Claude alone, and a Tutor session has no model to switch to.
+    client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": False, "logins": []}
+    assert [m["id"] for m in client.get("/api/agent").json()["models"]] == [CLAUDE]
+    client.fake.healthy = {**client.fake.healthy, "logins": ["openai-codex"]}
+    models = client.get("/api/agent").json()["models"]
+    assert [(m["id"], m["available"], m["fallback"]) for m in models] == [
+        (CLAUDE, True, CHATGPT), (CHATGPT, True, None),
+    ]  # fmt: skip
+    # Once picked, it stays when the sign-in goes, saying what's missing.
+    client.put("/api/agent/models", json={"tutor": CHATGPT})
+    client.fake.healthy = {**client.fake.healthy, "logins": []}
+    models = client.get("/api/agent").json()["models"]
+    assert [m["id"] for m in models] == [CLAUDE, CHATGPT] and "openai-codex" in models[1]["problem"]
+
+
 def test_a_new_default_does_not_change_a_session_in_progress(client):
     cid = client.post("/api/conversations", json={"text": "Question"}).json()["id"]
     assert done_after(client, cid, 2)["model"] == DEFAULT
