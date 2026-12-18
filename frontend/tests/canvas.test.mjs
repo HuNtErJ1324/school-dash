@@ -619,7 +619,7 @@ test("saves go one at a time, each over the revision the last answered with; cha
   srv.hold = new Promise((resolve) => (release = resolve));
   draw(el("b", 1));
   saver.flush();
-  await tick();
+  await until(() => srv.puts.length === 1); // zipped first, which a busy CI runner can take a while over
   draw(el("c", 1));
   saver.flush();
   draw(el("d", 1));

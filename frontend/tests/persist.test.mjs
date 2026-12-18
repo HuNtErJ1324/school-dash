@@ -406,7 +406,8 @@ test("index.html reads the saved cache from the database persist.ts keeps it in"
 
 test("a request takes the matching early answer once, a GET only, and asks itself otherwise", async () => {
   const asked = [];
-  const real = globalThis.fetch;
+  const real = [globalThis.fetch, performance.now];
+  performance.now = () => 1_000; // the page just opened, however long this test run has been going
   globalThis.fetch = async (url, init) => {
     asked.push(`${init.method} ${url}`);
     return Response.json({ from: "fetch" });
@@ -428,7 +429,7 @@ test("a request takes the matching early answer once, a GET only, and asks itsel
     assert.ok(globalThis.__early.has("/api/plans"), "not taken by a POST");
     assert.deepEqual(asked, ["GET /api/agent", "GET /api/courses?active=true", "GET /api/meta", "POST /api/plans"]);
   } finally {
-    globalThis.fetch = real;
+    [globalThis.fetch, performance.now] = real;
     delete globalThis.__early;
   }
 });
