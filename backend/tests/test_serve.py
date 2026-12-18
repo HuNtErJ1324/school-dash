@@ -14,11 +14,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import demo, serve
+from app.agent import prompts
 from app.agent.client import AgentClient
 from app.config import AgentConfig, Settings
 from app.db import make_engine, make_sessionmaker
 from app.main import AGENT_FOLDERS, create_app
 from app.models import Plan
+from test_agent import FakeAgent, wait
 
 
 @pytest.fixture
@@ -136,6 +138,36 @@ def test_the_demos_threads_never_resume_your_own(tmp_path):
     asyncio.run(ask("demo:"))
     asyncio.run(ask(""))
     assert [b["thread"] for b in sent] == ["demo:chat:3", "demo:chat:3", "chat:3", "chat:3"]
+
+
+def test_the_agent_keeps_nothing_from_the_demo(tmp_path):
+    # The demo shares the agent's home and workspace with your own dashboard, so every request it makes says it's
+    # made up and to leave the agent's memory and notes/ alone.
+    shared = tmp_path / "data"
+    with TestClient(demo.app(shared / "demo", None, "http://agent:8790", shared_dir=shared)) as c:
+        c.app.state.assistant.client = fake = FakeAgent()
+        conv = c.post("/api/conversations", json={"text": "Why recursion?", "course_id": "demo101", "mode": "explain"})
+        wait(c, f"/api/conversations/{conv.json()['id']}", lambda b: b["messages"][-1]["status"] != "running")
+        c.post("/api/plans", json={})
+        wait(c, "/api/plans/today", lambda b: b["pending"] is None or b["pending"]["status"] != "running")
+    assert [thread.split(":")[0] for thread, _, _ in fake.asked] == ["chat", "plan"]
+    assert all(system.endswith(prompts.DEMO) for _, _, system in fake.asked)
+    assert "save nothing to your persistent memory and write nothing in notes/" in prompts.DEMO
+
+
+def test_your_dashboard_starts_without_the_agents_notes_on_the_demo(started, monkeypatch, tmp_path, capsys):
+    # Notes the agent kept on the demo's courses anyway are deleted when your own dashboard starts: after the demo
+    # makes way, and on any later start. Your own courses' notes stay.
+    notes = tmp_path / "data" / "agent-workspace" / "notes"
+    (notes / "demo-303 labs").mkdir(parents=True)
+    (notes / "demo-303 labs" / "lab3.md").write_text("Lab 3 runs long.")
+    for name in ["DEMO 101.md", "demo202.md", "CSE 410.md", "how-they-work.md"]:
+        (notes / name).write_text("notes")
+    monkeypatch.setattr(serve, "serve_until", lambda app, *args: started.append(app) or True)
+    serve.main()
+    assert sorted(p.name for p in notes.iterdir()) == ["CSE 410.md", "how-they-work.md"]
+    assert "Deleted the agent's notes on the demo's courses" in capsys.readouterr().out
+    assert demo.forget(tmp_path / "data") == [] and demo.forget(tmp_path / "nowhere") == []
 
 
 def test_an_unwritable_data_folder_says_what_to_set(started, monkeypatch, tmp_path):

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from datetime import date, datetime, timedelta, timezone
@@ -61,6 +62,8 @@ sources:
   - type: demo
 """
 STATIC = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# The agent's notes on the demo's courses, by file or folder name: "DEMO 101.md", "demo202.md", "demo-303-labs/".
+NOTES = re.compile(r"demo[\W_]*(101|202|303)", re.I)
 
 
 def zone() -> str:
@@ -289,6 +292,26 @@ def app(folder: Path, static_dir: Path | None, agent_url: str | None, shared_dir
     from .main import create_app
 
     return create_app(settings)
+
+
+def forget(shared: Path) -> list[str]:
+    """Deletes the agent's notes on the demo's courses from its workspace (`shared`/agent-workspace/notes), which
+    your own dashboard's agent shares, so it never takes them for yours. The demo tells the agent to keep nothing
+    (prompts.DEMO); this is for anything it kept anyway. Returns the names deleted."""
+    notes = shared / "agent-workspace" / "notes"
+    gone = []
+    for path in sorted(notes.iterdir()) if notes.is_dir() else []:
+        if not NOTES.search(path.name):
+            continue
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        except OSError:
+            continue  # then it stays, as it would have without this
+        gone.append(path.name)
+    return gone
 
 
 def run(folder: Path, host: str, port: int, static_dir: Path | None, agent_url: str | None) -> None:

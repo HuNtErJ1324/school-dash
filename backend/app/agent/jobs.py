@@ -46,8 +46,10 @@ class Assistant:
         configured: Callable[[], list[str]],
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         shared_dir: Path | None = None,  # the folders the agent container sees (Settings.shared_dir)
+        demo: bool = False,  # made-up courses (app.demo): every request tells the agent to keep nothing from them
     ):
         self.client = client
+        self.demo = demo
         self.Session = Session
         self.config = config
         self.db_path = db_path
@@ -117,7 +119,8 @@ class Assistant:
             await asyncio.to_thread(
                 write_snapshot, self.Session, self.db_path, self.snapshot_dir, self.configured(), self.config, now
             )  # fmt: skip
-            return await self.client.ask(thread, prompt, prompts.system(now, self.tz), model=model or self.picks.agent)
+            system = prompts.system(now, self.tz, demo=self.demo)
+            return await self.client.ask(thread, prompt, system, model=model or self.picks.agent)
 
     async def status(self) -> dict[str, Any]:
         health = await self.client.health()

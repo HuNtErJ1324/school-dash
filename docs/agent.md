@@ -10,6 +10,10 @@ the Claude API key (and a ChatGPT sign-in and an Ampersand key, if you give it t
 cookies or `.env` file. Without a key it waits: its log says so (`docker compose logs agent`), and so does
 **Setup** in the dashboard.
 
+The demo uses the same home and workspace, so each of its requests tells the agent that the courses and the
+student are made up and to save nothing to its memory or `notes/`. Any notes on the demo's courses it keeps anyway
+are deleted when your own dashboard starts.
+
 - **Today's plan**, every morning at `planner.time` and whenever you press **Plan again** (where
   you can add a note: "only two hours today"). Two to six concrete tasks sized to the hours you
   have (`planner.hours`), each with why it's today's, steps, and links to the spec section,

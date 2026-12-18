@@ -396,7 +396,7 @@ def test_making_a_plan(client):
     assert "For this plan specifically: I only have two hours" in prompt
     assert "about 3 hours" in prompt and "I work Tuesday evenings." in prompt
     assert "CSE 410 lecture: Page tables" in prompt
-    assert "AGENTS.md" in system
+    assert "AGENTS.md" in system and prompts.DEMO not in system  # your own dashboard isn't the demo
 
     # The agent saw a fresh snapshot, and the brief it saved along the way is kept.
     data = client.app.state.assistant.snapshot_dir

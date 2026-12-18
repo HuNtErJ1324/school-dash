@@ -3,10 +3,12 @@
     python -m app.serve
 
 The demo keeps its made-up courses in data/demo, apart from your own data, and shares the agent's folders, so the
-planner and tutor work on it once ANTHROPIC_API_KEY is in .env. Once config/config.yaml is there, the demo makes
-way for your own dashboard within a few seconds, without a restart; after later edits to it, restart the app
-(docker compose restart app). Settings come from the environment (config.Settings): CONFIG_PATH, DATA_DIR,
-STATIC_DIR, AGENT_URL, HOST and PORT, and PUBLIC_URL for the address to print.
+planner and tutor work on it once ANTHROPIC_API_KEY is in .env. It tells the agent to keep nothing from it in its
+memory or notes (prompts.DEMO), and your dashboard deletes any notes on the demo's courses it kept anyway when it
+starts (demo.forget). Once config/config.yaml is there, the demo makes way for your own dashboard within a few
+seconds, without a restart; after later edits to it, restart the app (docker compose restart app). Settings come
+from the environment (config.Settings): CONFIG_PATH, DATA_DIR, STATIC_DIR, AGENT_URL, HOST and PORT, and
+PUBLIC_URL for the address to print.
 """
 
 from __future__ import annotations
@@ -56,6 +58,9 @@ def main() -> None:
         if not serve_until(app, host, port, settings.config_path):
             return  # stopped
         print(f"Found {config}: on to your own courses.", flush=True)
+    if gone := demo.forget(data):
+        print(f"Deleted the agent's notes on the demo's courses, so it won't take them for yours: {', '.join(gone)}",
+              flush=True)  # fmt: skip
     print(f"School dashboard on {settings.config_path}: {url}", flush=True)
     uvicorn.run(create_app(settings), host=host, port=port, proxy_headers=True)
 

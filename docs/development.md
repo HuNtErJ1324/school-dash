@@ -35,7 +35,9 @@ installer at a pinned version, and the Python app. Its entrypoint, [docker/run-a
 runs each service as the owner of `data/`. The app's command, `python -m app.serve`
 ([serve.py](../backend/app/serve.py)), serves your dashboard on `config/config.yaml`, or the demo while there's
 none, kept in `data/demo` (its config, database and model picks) and sharing the agent's folders in `data/`.
-The demo looks for your config every two seconds and makes way for it once it's there.
+Its requests tell the agent to keep nothing from it (`DEMO` in [prompts.py](../backend/app/agent/prompts.py)), and
+your dashboard deletes any notes on the demo's courses when it starts (`demo.forget`). The demo looks for your
+config every two seconds and makes way for it once it's there.
 
 ## The demo, without Docker
 

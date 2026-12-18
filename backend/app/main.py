@@ -180,7 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             assistant = Assistant(
                 AgentClient(settings.agent_url, config.agent, http, namespace="demo:" if settings.demo else ""),
                 Session, config, db_path=settings.data_dir / "dashboard.db", snapshot_dir=shared / "snapshot",
-                configured=lambda: live, shared_dir=shared,
+                configured=lambda: live, shared_dir=shared, demo=settings.demo,
             )  # fmt: skip
             app.state.settings = settings
             app.state.config = config

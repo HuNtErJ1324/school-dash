@@ -20,7 +20,19 @@ from .schemas import Answers
 _STATUS = {"pending": "not submitted", "missing": "MISSING", "submitted": "submitted", "graded": "graded"}
 
 
-def system(now: datetime, tz: ZoneInfo) -> str:
+# Added to every request while the dashboard runs as the demo (app.demo). Your home and workspace are the same
+# ones the student's own dashboard uses later, so the demo mustn't leave anything in them.
+DEMO = (
+    "This is the dashboard's demo, not a real student's: its courses (DEMO 101, 202 and 303), deadlines, grades, "
+    "plans and sessions are all made up, and so is the student. Keep nothing from it, whatever AGENTS.md says: "
+    "save nothing to your persistent memory and write nothing in notes/, because both carry over to the real "
+    "student's own dashboard once they set it up. Don't use what's already there either: it's about that student, "
+    "not this demo. Plans, briefs and the concept map (school.save_plan, save_brief, save_concepts) are fine: "
+    "the demo keeps them apart."
+)
+
+
+def system(now: datetime, tz: ZoneInfo, demo: bool = False) -> str:
     return (
         "You are the study planner and tutor in a UW student's personal school dashboard. Your workspace's "
         "AGENTS.md explains the data, the course library, the school.py helpers and the rules: read it at the "
@@ -30,7 +42,7 @@ def system(now: datetime, tz: ZoneInfo) -> str:
         "case. Only independent work demonstrates learning. When you explain something "
         "a picture would make clearer, draw the diagram without being asked, and make it interactive: one the "
         "student can step through, vary or test a prediction on. "
-        f"It is now {_when(now, tz)}, {now.astimezone(tz).year} ({tz.key} time)."
+        f"It is now {_when(now, tz)}, {now.astimezone(tz).year} ({tz.key} time)." + (f"\n\n{DEMO}" if demo else "")
     )
 
 
