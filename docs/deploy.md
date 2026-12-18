@@ -55,15 +55,23 @@ fresh clone that's you. If Linux says `data/` isn't writable (it belongs to some
 
 ## Moving from an earlier version
 
-Earlier versions kept the config at the top of the repository, mounted prime-agent from the server, and
-always started Tailscale. After `git pull`:
+Earlier versions kept the config at the top of the repository, mounted prime-agent from the server, always
+started Tailscale, and had voice (the GPU `speech` service, and `hex`) and a Canvas tab. After `git pull`:
 
 1. Move the config into `config/`: `mv config.yaml config/`. Until then the dashboard runs the demo, and
    says where your config should go; your data in `data/` is untouched, and the demo keeps to `data/demo`.
-2. Add `COMPOSE_PROFILES=tailscale` to `.env`: the Tailscale service is now off unless you turn it on. Its
-   identity is kept in the same volume, so it needs no new auth key.
+2. Add `COMPOSE_PROFILES=tailscale` to `.env` (in place of `COMPOSE_PROFILES=hex`, if it's there): the
+   Tailscale service is now off unless you turn it on. Its identity is kept in the same volume, so it needs no
+   new auth key.
 3. `PRIME_AGENT_DIR` isn't needed any more: prime-agent is built into the image. Delete it from `.env`, or,
    to keep running the agent on the server's own prime-agent, copy
    [docker-compose.override.example.yml](../docker-compose.override.example.yml) to
-   `docker-compose.override.yml`.
-4. `docker compose up -d --build`.
+   `docker-compose.override.yml`. `HEX_DIR` can go too.
+4. `docker compose up -d --build --remove-orphans`. `--remove-orphans` stops the old `speech` and `hex`
+   containers, which nothing starts any more.
+5. The speech models (about 2 GB) are still in a Docker volume. `docker volume rm <folder>_speech-models`
+   deletes them, with your clone's folder name for `<folder>` (`docker volume ls` lists it).
+
+Dictation and read-aloud are gone, so nothing needs a GPU. The Canvas tab is gone too: a canvas you asked the
+tutor from on it is now a Tutor session, which opens it beside its chat. A canvas from that tab that never asked
+the tutor is kept in `data/dashboard.db`, but nothing shows it any more.
