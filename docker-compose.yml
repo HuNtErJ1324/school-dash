@@ -15,6 +15,7 @@ services:
   app:
     image: school-dash:local
     build: .
+    pull_policy: build # always built from this folder, never pulled from a registry
     env_file:
       - path: .env # your secrets, for ${NAME}s in config.yaml; optional
         required: false

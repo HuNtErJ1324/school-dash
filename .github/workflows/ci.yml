@@ -59,12 +59,12 @@ jobs:
           context: .
           load: true
           push: false
-          tags: school-dash:local # the tag docker-compose.yml runs, so compose doesn't build it again
+          tags: school-dash:local # the tag docker-compose.yml runs; --no-build below starts this one
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Start it as a fresh clone does, and check the demo and the agent come up
+      - name: Start it with compose, as a fresh clone does, and check the demo and the agent come up
         run: |
-          docker compose up -d --wait --wait-timeout 300
+          docker compose up -d --no-build --wait --wait-timeout 300
           curl -fsS http://127.0.0.1:8000/api/meta | tee /dev/stderr | grep -q '"demo":true'
           curl -fsS -o /dev/null http://127.0.0.1:8000/
           docker compose exec -T agent prime-agent --version
