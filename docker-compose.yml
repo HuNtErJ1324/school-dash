@@ -25,6 +25,9 @@ services:
       AGENT_URL: http://agent:8790
       PUID: ${PUID:-}
       PGID: ${PGID:-}
+      # The model keys are the agent's alone: blank here, over .env's, since the app never uses them.
+      ANTHROPIC_API_KEY: ""
+      AMPERSAND_API_KEY: ""
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
     volumes:
