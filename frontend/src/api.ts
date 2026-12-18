@@ -159,11 +159,24 @@ export function itemParams(q: ItemQuery): URLSearchParams {
 
 export type JobStatus = "running" | "ready" | "error";
 
+/** A model the agent can use (backend/app/agent/choices.py), as "provider/model". */
+export interface ModelChoice {
+  id: string;
+  label: string; // "Claude Opus 5.5"
+  text_only: boolean; // chats only: no library, photos or plans (Ampersand's tutor)
+  available: boolean; // it has its key or login
+  problem: string | null; // what to set up when it isn't available
+}
+
 export interface AgentStatus {
   enabled: boolean; // there's an agent container
-  ready: boolean; // it answers, with prime-agent and an API key
+  ready: boolean; // it answers with the plans model: prime-agent, and that model's key or login
   problem: string | null; // what to fix when it isn't ready
   model: string;
+  models: ModelChoice[];
+  agent_model: string; // plans and briefs, and pictures a chat's model can't see
+  tutor_model: string; // what new tutoring chats start on
+  ampersand_credit: number | null; // dollars left on the Ampersand account
   busy: boolean;
   next_plan_at: string | null;
   spent_this_month: number;
@@ -246,6 +259,7 @@ export interface Message {
   photos: string[]; // ids of attached photos: photoUrl(id)
   canvas: CanvasMessage | null; // sent from the Canvas tab
   error: string | null;
+  model: string | null; // an answer's: the "provider/model" that wrote it
   cost: number | null;
   created_at: string;
 }
@@ -275,6 +289,7 @@ export interface Conversation {
   item_id: number | null; // the item it's about
   course_id: string | null;
   mode: TutorMode | "canvas"; // canvas: a Canvas tab whiteboard's conversation
+  model: string | null; // "provider/model" it answers with
   canvas_id: number | null; // the canvas a Tutor session opened beside its chat
   created_at: string;
   updated_at: string;
@@ -285,6 +300,7 @@ export interface ConversationStart {
   itemId?: number | null;
   courseId?: string | null;
   mode?: TutorMode;
+  model?: string | null; // the tutor pick if not given
 }
 
 export interface LibraryDoc {
@@ -428,10 +444,13 @@ export const api = {
   writeBrief: (itemId: number) => request<Brief>("POST", `/api/items/${itemId}/brief`),
   conversations: () => request<Conversation[]>("GET", "/api/conversations"),
   conversation: (id: number) => request<Conversation>("GET", `/api/conversations/${id}`),
-  startConversation: (text: string, { itemId, courseId, mode = "ask" }: ConversationStart = {}, photos: string[] = []) =>
+  startConversation: (text: string, { itemId, courseId, mode = "ask", model }: ConversationStart = {}, photos: string[] = []) =>
     request<Conversation>("POST", "/api/conversations", {
-      body: { text, item_id: itemId ?? null, course_id: courseId ?? null, mode, photos },
+      body: { text, item_id: itemId ?? null, course_id: courseId ?? null, mode, photos, model: model ?? null },
     }),
+  /** Switch a conversation to another model from its next message on. */
+  setConversationModel: (id: number, model: string) =>
+    request<Conversation>("PATCH", `/api/conversations/${id}`, { body: { model } }),
   sendMessage: (id: number, text: string, photos: string[] = []) =>
     request<Conversation>("POST", `/api/conversations/${id}/messages`, { body: { text, photos } }),
   uploadPhoto: (file: File) => {

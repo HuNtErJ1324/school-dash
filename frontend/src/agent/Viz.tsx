@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloseIcon } from "../ui/icons";
 
 /**
- * An interactive diagram from the agent: the web page in a ```viz block (the agent's AGENTS.md, "Diagrams you can
- * play with"), run in a frame of its own. The frame is sandboxed without allow-same-origin, so it can't read the
+ * An interactive diagram from the agent: the web page in a ```viz block (the agent's AGENTS.md,
+ * "Diagrams"), run in a frame of its own. The frame is sandboxed without allow-same-origin, so it can't read the
  * dashboard, its API or its storage, open windows or navigate the page, and its CSP lets it load nothing but the
  * libraries under /viz/ (vite.config.ts) and connect nowhere. It can still take the frame to another page, as
  * any frame can (and that request goes out), but it doesn't get to stay there, where a diagram planted by a

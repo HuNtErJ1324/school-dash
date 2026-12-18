@@ -1,12 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type Conversation, type ConversationStart, type Plan, type TodayPlan, type UploadKind } from "../api";
+import {
+  api,
+  type Conversation,
+  type ConversationStart,
+  type Plan,
+  type TodayPlan,
+  type UploadKind,
+} from "../api";
 
 const POLL_MS = 2_500; // while the agent is working on something you're looking at
 const REFRESH_MS = 60_000;
 
 export function useAgent() {
   return useQuery({ queryKey: ["agent"], queryFn: api.agent, refetchInterval: REFRESH_MS });
+}
+
+/** Switch a conversation to another model from its next message on. */
+export function useConversationModel(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (model: string) => api.setConversationModel(id, model),
+    onSuccess: (conv) => {
+      client.setQueryData(["conversation", conv.id], conv);
+      return client.invalidateQueries({ queryKey: ["conversations"] });
+    },
+  });
 }
 
 export function useTodayPlan() {

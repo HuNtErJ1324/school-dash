@@ -2,6 +2,10 @@
 # proxies https://school.<your-tailnet>.ts.net to the app over this stack's private Docker
 # network. No ports are published on the host.
 #
+# serve.json has no AllowFunnel block, so Funnel (public access) stays off. Don't add one, even set to
+# false: any entry makes the node ask Tailscale for public DNS. The name then points at Funnel's relays,
+# and a phone that uses that public answer gets "can't provide a secure connection".
+#
 # The app has its own network rather than sharing the tailscale container's: a container
 # restart re-creates its network namespace, and an app sharing it would be left offline.
 #
@@ -57,6 +61,7 @@ services:
       AGENT_WORKSPACE: /workspace
       PRIME_AGENT_BIN: /opt/prime-agent/bin/prime-agent
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AMPERSAND_API_KEY: ${AMPERSAND_API_KEY:-} # Ampersand's tutor model, for tutoring chats (config.yaml agent.ampersand)
     expose: ["8790"]
     volumes:
       - ./data/agent-home:/prime-home

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -92,8 +92,17 @@ class AgentConfig(BaseModel):
     model: str = "claude-opus-5-5"
     thinking: str = "medium"  # prime-agent's --thinking level
     # "provider/model" that answers when the Claude API is out of credit (or has no key): openai-codex/... is
-    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (README). "" for none.
-    backup: str = Field("openai-codex/gpt-6.1-sol", pattern=r"^$|^[\w.-]+/[\w./-]+$")
+    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (README). "" for none. It's also
+    # in the dashboard's model menu, to use on purpose.
+    backup: str = Field("openai-codex/gpt-6.2-sol", pattern=r"^$|^[\w.-]+/[\w./-]+$")
+    # More "provider/model"s for the model menu, to pick on purpose (they never stand in for Claude).
+    extra: list[Annotated[str, Field(pattern=r"^[\w.-]+/[\w./-]+$")]] = Field(
+        default_factory=lambda: ["openai-codex/gpt-6.2-astra"]
+    )
+    # Humans& Ampersand's tutor model (ampersand.humansand.ai/docs), for tutoring chats: it reads and writes text
+    # only, so it can't open the library, see photos or save plans. Needs AMPERSAND_API_KEY in .env. "" for none.
+    ampersand: str = Field("ampersand-tutor-v0.1", pattern=r"^$|^[\w.-]+$")
+    ampersand_effort: Literal["low", "high", "max"] = "high"  # its reasoning budget: 8k, 16k, 32k tokens a reply
 
 
 class PlannerConfig(BaseModel):

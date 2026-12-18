@@ -70,10 +70,20 @@ def test_workspace_has_instructions_tools_and_models(workspace):
     assert "- Stop when they've got it." in agents and "sum up and stop asking?" in agents
     # The canvas protocol the Canvas tab draws from (frontend/src/canvas/annotate.ts).
     assert "### The shared canvas" in agents and '"point_to": [x, y]' in agents and '{"circle": [x, y' in agents
+    # More than boxed notes: marks on the work itself, bare writing and sketches, each drawn by annotate.ts.
+    for action in ('{"mark": "check", "at"', '{"highlight": [x, y', '{"line": [[x, y]', '{"arrow": [[x, y]', '{"text": "',
+                   '{"sketch": "<svg viewBox='):  # fmt: skip
+        assert action in agents
+    assert "a boxed note is one of them, not the default" in agents
+    # Diagrams come unasked, in the chat or on the canvas, and Ampersand (which can't draw) isn't told to.
+    assert "## Diagrams\nDraw without being asked." in agents and "- Diagrams: when you explain something" in agents
+    assert "Diagrams:" not in prompts._tutoring_guide() and "Write math in LaTeX" in prompts._tutoring_guide()
     assert (workspace / "school.py").exists() and (workspace / "notes").is_dir()
     models = json.loads(Path(runner.HOME, ".prime", "agent", "models.json").read_text())
     opus = next(m for m in models["providers"]["anthropic"]["models"] if m["id"] == "claude-opus-5-5")
     assert opus["cost"] == {"input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5}  # or every run looks free
+    # prime-agent's own ChatGPT list is older than the menu's models, so they're added to it.
+    assert [m["id"] for m in models["providers"]["openai-codex"]["models"]] == ["gpt-6.2-astra", "gpt-6.2-sol"]
 
 
 def test_every_call_says_assignments_get_the_same_help():
@@ -81,6 +91,7 @@ def test_every_call_says_assignments_get_the_same_help():
     tz = ZoneInfo("America/Los_Angeles")
     system = prompts.system(datetime(2026, 11, 1, 9, tzinfo=tz), tz)
     assert "get the same help as practice material, even where earlier messages in a session say otherwise" in system
+    assert "draw the diagram without being asked" in system
     assert "integrity" not in system
 
 
@@ -157,16 +168,16 @@ def which(cmd: list[str]) -> str:
 def test_the_backup_answers_while_claude_is_out_of_credit(workspace, monkeypatch):
     calls = []
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, NO_CREDIT))
-    res = runner.ask("chat:1", "Explain page tables.", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.1-sol")
-    assert [which(c) for c in calls] == ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.1-sol"]
-    assert (res["text"], res["model"], res["cost"]) == ("From gpt-6.1-sol.", "gpt-6.1-sol", 0)  # the subscription pays
+    res = runner.ask("chat:1", "Explain page tables.", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
+    assert [which(c) for c in calls] == ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.2-sol"]
+    assert (res["text"], res["model"], res["cost"]) == ("From gpt-6.2-sol.", "gpt-6.2-sol", 0)  # the subscription pays
     assert json.loads(Path(runner.THREADS_PATH).read_text()) == {"chat:1": "sess-1"}
 
     # For a while, straight to the backup, in the same session; then Claude again.
-    runner.ask("chat:1", "And now?", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.1-sol")
-    assert which(calls[2]) == "openai-codex/gpt-6.1-sol" and calls[2][calls[2].index("--resume") + 1] == "sess-1"
+    runner.ask("chat:1", "And now?", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
+    assert which(calls[2]) == "openai-codex/gpt-6.2-sol" and calls[2][calls[2].index("--resume") + 1] == "sess-1"
     monkeypatch.setattr(runner, "_claude_out_until", clock.time() - 1)
-    runner.ask("chat:1", "And now?", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.1-sol")
+    runner.ask("chat:1", "And now?", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
     assert which(calls[3]) == "anthropic/claude-opus-5-5"
 
 
@@ -174,7 +185,7 @@ def test_other_failures_and_no_backup_dont_switch_models(workspace, monkeypatch)
     calls = []
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, "Overloaded"))
     with pytest.raises(RuntimeError, match="Overloaded"):
-        runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.1-sol")
+        runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, NO_CREDIT))
     with pytest.raises(RuntimeError, match="out of credit"):
         runner.ask("t", "p", "s", "claude-opus-5-5")
@@ -185,14 +196,14 @@ def test_without_a_claude_key_the_backup_answers(workspace, monkeypatch):
     calls = []
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls))
-    assert runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.1-sol")["text"] == "From gpt-6.1-sol."
-    assert [which(c) for c in calls] == ["openai-codex/gpt-6.1-sol"]
+    assert runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")["text"] == "From gpt-6.2-sol."
+    assert [which(c) for c in calls] == ["openai-codex/gpt-6.2-sol"]
 
 
 def test_a_backup_counts_once_it_is_signed_in():
     healthy = {"ok": True, "prime_agent": True, "api_key": False, "logins": ["serper"]}
-    assert not usable(healthy, "openai-codex/gpt-6.1-sol") and "ANTHROPIC_API_KEY" in problem(healthy)
-    assert usable({**healthy, "logins": ["openai-codex", "serper"]}, "openai-codex/gpt-6.1-sol")
+    assert not usable(healthy, "openai-codex/gpt-6.2-sol") and "ANTHROPIC_API_KEY" in problem(healthy)
+    assert usable({**healthy, "logins": ["openai-codex", "serper"]}, "openai-codex/gpt-6.2-sol")
 
 
 def test_tools_validate_what_the_agent_saves(workspace):
@@ -216,15 +227,22 @@ class FakeAgent:
 
     def __init__(self) -> None:
         self.asked: list[tuple[str, str, str]] = []
+        self.calls: list[dict[str, Any]] = []  # each ask's model, history and catch_up
         self.script: Any = lambda thread, prompt: AgentReply(text="ok")
         self.healthy = {"ok": True, "prime_agent": True, "api_key": True, "busy": False}
 
     async def health(self) -> dict[str, Any]:
         return self.healthy
 
-    async def ask(self, thread: str, prompt: str, system: str) -> AgentReply:
+    async def ampersand_credit(self) -> float | None:
+        return 254.5 if self.healthy.get("ampersand_key") else None
+
+    async def ask(self, thread: str, prompt: str, system: str, model: str | None = None, **kw: str) -> AgentReply:
         self.asked.append((thread, prompt, system))
-        return self.script(thread, prompt)
+        self.calls.append({"model": model, **kw})
+        reply = self.script(thread, prompt)
+        reply.model = reply.model or model
+        return reply
 
     async def reset(self, thread: str) -> None:
         pass
@@ -393,7 +411,7 @@ def test_agent_problems_show_up_on_the_job(client):
 
     client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": False}
     status = client.get("/api/agent").json()
-    assert (status["ready"], status["model"]) == (False, "claude-opus-5-5")
+    assert (status["ready"], status["model"]) == (False, "anthropic/claude-opus-5-5")
     assert "ANTHROPIC_API_KEY" in status["problem"]
 
 

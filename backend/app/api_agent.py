@@ -27,19 +27,46 @@ def _assistant(request: Request) -> Assistant:
     return request.app.state.assistant
 
 
+class ModelChoice(BaseModel):
+    id: str  # "provider/model"
+    label: str  # "Claude Opus 5.5"
+    text_only: bool  # chats only: can't read the library, see photos or save plans (Ampersand)
+    available: bool  # has its key or login
+    problem: str | None  # what to set up when it isn't available
+
+
 class AgentStatus(BaseModel):
     enabled: bool  # an agent container is configured
-    ready: bool  # it answers, with prime-agent installed and an API key
+    ready: bool  # it answers with the plans model: prime-agent installed, and that model's key or login
     problem: str | None  # what to fix when it isn't ready
-    model: str
+    model: str  # the plans model, as agent_model
+    models: list[ModelChoice]  # the model menu
+    agent_model: str  # plans, briefs, and messages with photos or a canvas when the chat's model can't see them
+    tutor_model: str  # what new tutoring chats start on
+    ampersand_credit: float | None  # dollars left on the Ampersand account, when it has a key
     busy: bool
     next_plan_at: datetime | None
-    spent_this_month: float  # dollars, as prime-agent reports them
+    spent_this_month: float  # dollars, as prime-agent and Ampersand report them
 
 
 @router.get("/agent", response_model=AgentStatus)
 async def agent_status(request: Request) -> Any:
     return await _assistant(request).status()
+
+
+class ModelPicks(BaseModel):
+    agent: str | None = None
+    tutor: str | None = None
+
+
+@router.put("/agent/models", response_model=AgentStatus)
+async def pick_models(body: ModelPicks, request: Request) -> Any:
+    assistant = _assistant(request)
+    try:
+        assistant.picks.set(agent=body.agent, tutor=body.tutor)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return await assistant.status()
 
 
 def _require_agent(request: Request) -> Assistant:
@@ -160,13 +187,14 @@ def get_photo(photo_id: str, request: Request) -> FileResponse:
 class StartConversation(Ask):
     course_id: str | None = None
     mode: Literal["ask", "explain", "quiz", "review"] = "ask"  # tutoring modes (agent/prompts.py)
+    model: str | None = None  # "provider/model" from the model menu; the tutor pick if None
 
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def list_conversations(s: SessionDep, limit: int = 50) -> Any:
     rows = s.scalars(select(Conversation).order_by(Conversation.updated_at.desc()).limit(limit)).all()
     return [ConversationOut(id=c.id, title=c.title, item_id=c.item_id, course_id=c.course_id, mode=c.mode,
-                            canvas_id=c.canvas_id, created_at=c.created_at, updated_at=c.updated_at)
+                            model=c.model, canvas_id=c.canvas_id, created_at=c.created_at, updated_at=c.updated_at)
             for c in rows]  # fmt: skip
 
 
@@ -189,7 +217,27 @@ def start_conversation(body: StartConversation, request: Request, s: SessionDep)
     if body.course_id is not None and s.get(Course, body.course_id) is None:
         raise HTTPException(422, f"no course {body.course_id!r}")
     photos = _photos(request, body.photos)
-    conv_id = _require_agent(request).start_conversation(body.text.strip(), body.item_id, body.course_id, body.mode, photos)
+    try:
+        conv_id = _require_agent(request).start_conversation(
+            body.text.strip(), body.item_id, body.course_id, body.mode, photos, model=body.model
+        )  # fmt: skip
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return _conversation(s, conv_id)
+
+
+class ConversationPatch(BaseModel):
+    model: str  # "provider/model" from the model menu: it answers from the next message on
+
+
+@router.patch("/conversations/{conv_id}", response_model=ConversationOut)
+def patch_conversation(conv_id: int, body: ConversationPatch, request: Request, s: SessionDep) -> Any:
+    try:
+        _assistant(request).set_model(conv_id, body.model)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     return _conversation(s, conv_id)
 
 

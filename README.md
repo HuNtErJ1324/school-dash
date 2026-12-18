@@ -78,8 +78,8 @@ your uploads ─┘   (backend/app/     │      │              │           
 The `agent` container runs prime-agent, an agent harness, with its own persistent
 home (sessions and memory), a workspace with instructions (`AGENTS.md`) and helpers
 (`school.py`), a read-only snapshot of the dashboard's database, and the course library,
-read-only. It gets the Claude API key (and a ChatGPT sign-in, if you give it one) and nothing
-else: no cookies, no `.env`. The dashboard asks it for three things:
+read-only. It gets the Claude API key (and a ChatGPT sign-in and an Ampersand key, if you give it
+them) and nothing else: no cookies, no `.env`. The dashboard asks it for three things:
 
 - **Today's plan**, every morning at `planner.time` and whenever you press **Plan again** (where
   you can add a note: "only two hours today"). Two to six concrete tasks sized to the hours you
@@ -126,13 +126,14 @@ else: no cookies, no `.env`. The dashboard asks it for three things:
   only while Hex isn't running, and never while it is, even when Hex is busy; `voice.stt_model: ""` in config.yaml
   turns Whisper off, and then the mic hides while Hex isn't running. The page sends recordings as 16 kHz WAV, which
   Hex needs.
-- **Diagrams you can play with**, in any answer or brief: when watching something move would teach it better
-  than words (a recursion tree unfolding, a page-table walk, rectangles narrowing under a Riemann sum), the agent
-  draws an interactive diagram with buttons and sliders, in plain SVG or with D3, p5.js, three.js or KaTeX, which
-  the dashboard serves itself (`/viz/`). Each runs sealed in a frame of its own: it can't read the dashboard or
-  reach the network, and loads nothing but those libraries. If one breaks, it shows the error and its code.
-  **Full screen** opens it larger. To offer the agent another library, add it to `VIZ` in
-  `frontend/vite.config.ts` and to "Diagrams you can play with" in its instructions (`runner.py`).
+- **Diagrams**, in any answer or brief, without your asking: when a picture would carry an idea better than a
+  paragraph (a page table, a recursion tree, a region of integration), the agent draws one, and when watching it
+  move would teach more (a page-table walk, rectangles narrowing under a Riemann sum), it's interactive, with
+  buttons and sliders. They're plain SVG or use D3, p5.js, three.js or KaTeX, which the dashboard serves itself
+  (`/viz/`). Each runs sealed in a frame of its own: it can't read the dashboard or reach the network, and loads
+  nothing but those libraries. If one breaks, it shows the error and its code. **Full screen** opens it larger.
+  To offer the agent another library, add it to `VIZ` in `frontend/vite.config.ts` and to "Diagrams" in its
+  instructions (`runner.py`).
 
 How it tutors follows TutorMoments ([Zhang et al., 2026](https://tutormoments.allen.ai/static/paper/tutormoments-preview.pdf)),
 which found that LLM tutors left to their defaults over-scaffold (do the student's thinking) and rarely
@@ -155,7 +156,7 @@ if you give prime-agent a [Serper](https://serper.dev) key: run
 **Serper (web search)** and paste the key, then `/quit`. The key stays in prime-agent's own settings in
 `data/agent-home/`. The course library comes first.
 
-**When the Claude credits run out**, a ChatGPT Plus/Pro subscription can stand in (`agent.backup`, GPT-6.1
+**When the Claude credits run out**, a ChatGPT Plus/Pro subscription can stand in (`agent.backup`, GPT-6.2
 Sol unless you pick another). Sign in once on the server's own desktop, since ChatGPT's sign-in returns to
 `localhost:1455` on the machine with the browser: run `PRIME_AGENT_CODING_AGENT_DIR=~/chatgpt-login
 prime-agent --no-session`, type `/login`, choose ChatGPT Plus/Pro, sign in, and `/quit`. Then copy the
@@ -163,6 +164,23 @@ prime-agent --no-session`, type `/login`, choose ChatGPT Plus/Pro, sign in, and 
 mode 600) and delete `~/chatgpt-login`. From then on, when Claude says the account is out of credit, the backup
 answers in the same conversation, and Claude is tried again half an hour later. The subscription's usage
 limits apply, and its answers count as free in the month's total.
+
+**Picking a model.** The model name at the top right opens the Models menu. It has two picks: one for
+**tutor chats** (what new Ask and Tutor sessions start on) and one for **plans and briefs**. Both can be
+Claude or ChatGPT (GPT-6.2 Sol or GPT-6.2 Astra: `agent.backup` and `agent.extra`), and tutor chats can
+also be [Ampersand's tutor](https://ampersand.humansand.ai/docs/) (Humans&). Each Tutor session shows its model under its title and can switch it there. The model you
+switch to gets the conversation so far, and once a session has used more than one model, each answer is
+labelled with the one that wrote it. Picks are kept in `data/models.json`.
+
+Ampersand's tutor (`agent.ampersand`, `ampersand-tutor-v0.1`) only reads and writes text, through
+Ampersand's own sessions API. It can't open the library, search the web, look at photos, or save plans.
+Instead, each new session gets the dashboard's tutoring guidance, the session's mode, course and item, the
+agent's notes on you for that course (`notes/<course>.md`), and the text of the item's documents (up to
+about 30k tokens) in its instructions. Messages with photos or a canvas snapshot go to the plans model and
+say so. To set it up, put your key in `.env` as `AMPERSAND_API_KEY` and run `docker compose up -d agent`.
+Its prices (per million tokens: $1 input, $0.20 cached input, $5.20 output) go into each answer's cost,
+and the Models menu shows the credit left on the account. `agent.ampersand_effort` (`low`, `high`, `max`)
+sets how much it thinks per reply.
 
 ## The library
 

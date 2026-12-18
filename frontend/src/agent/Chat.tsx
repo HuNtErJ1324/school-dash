@@ -8,6 +8,7 @@ import { unlock, useReadAloud } from "../voice/player";
 import { MicButton, ReadAloudToggle, SpeakButton, useReadNewReplies, useVoiceTools } from "../voice/Voice";
 import { useAgent, useAsk, useConversation } from "./hooks";
 import { Markdown } from "./Markdown";
+import { modelLabel } from "./Models";
 
 /**
  * A conversation with the agent: its messages, and a box to ask the next question. With no
@@ -71,6 +72,9 @@ export function Chat({ conversationId, onStarted, itemId, placeholder }: {
 
 export function MessageList({ messages }: { messages: Message[] }) {
   useReadNewReplies(messages);
+  const agent = useAgent();
+  // Which model wrote each answer, once a conversation has answers from more than one.
+  const mixed = new Set(messages.flatMap((m) => (m.role === "assistant" && m.model ? [m.model] : []))).size > 1;
   return (
     <ol className="chat-messages">
       {messages.map((m) => (
@@ -96,6 +100,7 @@ export function MessageList({ messages }: { messages: Message[] }) {
             <>
               <SpeakButton message={m} />
               <Markdown text={chatText(m.text)} />
+              {mixed && m.model && <p className="msg-model">{modelLabel(m.model, agent.data?.models)}</p>}
             </>
           )}
         </li>

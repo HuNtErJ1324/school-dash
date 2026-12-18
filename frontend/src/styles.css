@@ -290,7 +290,7 @@ a {
 /* ---- Masthead ---------------------------------------------------------- */
 
 /* Three columns, the tabs in the middle one: they stay put whatever the sides hold (the board has
-   an Edit button the Tutor page doesn't). */
+   an Edit button the Tutor page doesn't). The tabs are in the middle at every width. */
 .masthead {
   position: relative;
   display: grid;
@@ -309,20 +309,19 @@ a {
 
 .masthead-actions {
   justify-self: end;
-  min-width: 0;
 }
 
-/* Medium: no room for three columns in one row, so the date and the actions share the first row and the
-   tabs get the second. */
-@media (min-width: 761px) and (max-width: 1100px) {
+/* Medium: no room for three columns in one row (a side needs about 300px), so the date and the actions share
+   the first row and the tabs get the second. Short of room, the sync status gives way first, then the date
+   wraps; the buttons never do. */
+@media (min-width: 761px) and (max-width: 999px) {
   .masthead {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto 1fr;
   }
 
   .masthead .tabs {
     grid-row: 2;
     grid-column: 1 / -1;
-    justify-self: start;
   }
 
   .masthead-actions {
@@ -331,18 +330,14 @@ a {
   }
 }
 
-/* Narrow: one row each, left-aligned, so nothing shifts between pages here either. */
+/* Narrow: one row each, the date and the actions left-aligned, so nothing shifts between pages here either. */
 @media (max-width: 760px) {
   .masthead {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .masthead-actions {
-    flex-wrap: wrap; /* a phone can't fit all three; the edit button keeps its width, so its row never changes */
-  }
-
-  .masthead .tabs,
-  .masthead-actions {
+    flex-wrap: wrap; /* a phone can't fit both buttons and the status; the edit button keeps its width, so its row never changes */
     justify-self: start;
   }
 }
@@ -431,11 +426,13 @@ a {
   max-width: 100%;
 }
 
+/* A grid, not a flex row, so the status's column can shrink away: the actions' narrowest is then just
+   their buttons, which the masthead never squeezes, rather than the status in full. */
 .sync {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(8px, max-content) auto; /* 8px: the status's own padding */
   align-items: center;
   gap: 6px;
-  min-width: 0;
 }
 
 .sync-summary {
@@ -461,6 +458,53 @@ a {
 
 .sync-summary.problem {
   color: var(--love);
+}
+
+.tutor-model select {
+  min-width: 0;
+  padding: 6px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.tutor-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.tutor-model .field-help {
+  flex-basis: 100%;
+}
+
+/* A session's model, in the line under its title: quiet until you open it. */
+.session-model-select {
+  field-sizing: content; /* as wide as the chosen model, where supported */
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--subtle);
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.session-model-select:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.session-model-select option {
+  color: var(--text);
+  background: var(--bg-raised);
+}
+
+.msg-model {
+  margin-top: 8px !important;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .sources {

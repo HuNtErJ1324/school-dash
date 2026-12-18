@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable, Coroutine
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from ..grades import course_grades
 from ..models import Brief, Conversation, Course, Document, Item, Message, Plan
 from ..views import ItemOut, live_items, merged_items
 from . import prompts
+from .choices import AMPERSAND, Picks, available, choices, engine, find, why_not
 from .client import AgentClient, AgentError, AgentReply
 from .context import is_open, items_between, latest_plans, ready_briefs, write_snapshot
 from .schemas import PlanTask, Resource
@@ -52,6 +54,10 @@ class Assistant:
         self._jobs: set[asyncio.Task[None]] = set()
         self._loop_task: asyncio.Task[None] | None = None
         self._loop = asyncio.get_running_loop()  # made in the app's lifespan; jobs run on this loop
+        data = db_path.parent
+        self.picks = Picks(data / "models.json", config.agent)  # the dashboard's model menu
+        self.library_dir = data / "library"
+        self.notes_dir = data / "agent-workspace" / "notes"  # the agent's notes per course (runner.py)
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -96,13 +102,15 @@ class Assistant:
         else:
             self._loop.call_soon_threadsafe(create)
 
-    async def _ask(self, thread: str, prompt: str) -> AgentReply:
+    async def _ask(self, thread: str, prompt: str, model: str | None = None) -> AgentReply:
+        """Ask prime-agent (Claude or ChatGPT: `model`, the plans pick by default), one request at a time, with a
+        fresh snapshot of the database."""
         async with self.lock:
             now = self.now()
             await asyncio.to_thread(
                 write_snapshot, self.Session, self.db_path, self.snapshot_dir, self.configured(), self.config, now
             )  # fmt: skip
-            return await self.client.ask(thread, prompt, prompts.system(now, self.tz))
+            return await self.client.ask(thread, prompt, prompts.system(now, self.tz), model=model or self.picks.agent)
 
     async def status(self) -> dict[str, Any]:
         health = await self.client.health()
@@ -112,11 +120,21 @@ class Assistant:
                 s.scalar(select(func.coalesce(func.sum(m.cost), 0)).where(m.created_at >= start)) or 0
                 for m in (Plan, Brief, Message)
             )  # fmt: skip
+        models = [
+            {"id": c.id, "label": c.label, "text_only": c.text_only, "available": available(c, health),
+             "problem": None if available(c, health) else why_not(c)}
+            for c in choices(self.config.agent)
+        ]  # fmt: skip
+        ampersand = any(m["available"] and m["id"].startswith(AMPERSAND + "/") for m in models)
         return {
             "enabled": self.client.enabled,
-            "ready": usable(health, self.config.agent.backup),
-            "problem": problem(health, self.config.agent.backup) if self.client.enabled else None,
-            "model": self.config.agent.model,
+            "ready": usable(health, self.config.agent.backup, self.picks.agent),
+            "problem": problem(health, self.config.agent.backup, self.picks.agent) if self.client.enabled else None,
+            "model": self.picks.agent,
+            "models": models,
+            "agent_model": self.picks.agent,
+            "tutor_model": self.picks.tutor,
+            "ampersand_credit": await self.client.ampersand_credit() if ampersand else None,
             "busy": self.lock.locked() or bool(health.get("busy")),
             "next_plan_at": self.next_morning() if self.client.enabled else None,
             "spent_this_month": round(spent, 2),
@@ -291,15 +309,23 @@ class Assistant:
 
     def start_conversation(
         self, text: str, item_id: int | None, course_id: str | None = None, mode: str = "ask",
-        photos: list[str] | None = None, canvas: dict[str, Any] | None = None,
+        photos: list[str] | None = None, canvas: dict[str, Any] | None = None, model: str | None = None,
     ) -> int:  # fmt: skip
+        """Start a conversation on `model`: the tutor pick by default, or the plans pick for the Canvas tab when the
+        tutor pick can't see (a canvas is all pictures)."""
+        if model is not None and find(self.config.agent, model) is None:
+            raise ValueError(f"{model!r} isn't one of the models in config.yaml")
+        if model is None:
+            model = self.picks.tutor
+            if mode == "canvas" and find(self.config.agent, model).text_only:
+                model = self.picks.agent
         now = self.now()
         with self.Session.begin() as s:
             if item_id is not None and course_id is None:
                 item = self.item(s, item_id)
                 course_id = item.course.id if item and item.course else None
             conv = Conversation(title=" ".join(text.split())[:80], item_id=item_id, course_id=course_id, mode=mode,
-                                created_at=now, updated_at=now)  # fmt: skip
+                                model=model, created_at=now, updated_at=now)  # fmt: skip
             s.add(conv)
             s.flush()
             conv_id = conv.id
@@ -326,39 +352,104 @@ class Assistant:
         self._spawn(self.run_answer(answer_id))
         return answer_id
 
+    def set_model(self, conv_id: int, model: str) -> None:
+        """Switch a conversation to another model from its next message on. The new model is told what was said."""
+        if find(self.config.agent, model) is None:
+            raise ValueError(f"{model!r} isn't one of the models in config.yaml")
+        with self.Session.begin() as s:
+            conv = s.get(Conversation, conv_id)
+            if conv is None:
+                raise LookupError(f"no conversation {conv_id}")
+            conv.model = model
+
+    def answer_model(self, conv: Conversation, last: Message) -> str:
+        """Who answers `last`: the conversation's model, unless that one can't see and the message has pictures
+        (photos, a canvas): those go to the plans pick."""
+        choice = find(self.config.agent, conv.model) or find(self.config.agent, self.picks.tutor)
+        if choice.text_only and (last.photos or last.canvas):
+            return self.picks.agent
+        return choice.id
+
     async def run_answer(self, message_id: int) -> None:
         try:
             with self.Session() as s:
                 answer = s.get(Message, message_id)
                 conv = s.get(Conversation, answer.conversation_id)
-                users = s.scalars(
-                    select(Message).where(Message.conversation_id == conv.id, Message.role == "user").order_by(Message.id)
+                history = s.scalars(
+                    select(Message).where(Message.conversation_id == conv.id, Message.id < message_id).order_by(Message.id)
                 ).all()  # fmt: skip
+                last = next(m for m in reversed(history) if m.role == "user")
+                before = [m for m in history if m.id < last.id]
+                model = self.answer_model(conv, last)
+                side = engine(model)  # prime-agent's session (Claude and ChatGPT share it), or Ampersand's
+                # What this side hasn't seen: everything since it last answered, when another model answered since.
+                mine = [m.id for m in before if m.role == "assistant" and m.status == "ready" and engine(m.model) == side]
+                since = [m for m in before if not mine or m.id > mine[-1]]
+                others = any(m.role == "assistant" and m.status == "ready" and engine(m.model) != side for m in since)
+                gap = prompts.transcript(since) if others else ""
+                first = not mine
                 item = self.item(s, conv.item_id) if conv.item_id else None
                 course = s.get(Course, conv.course_id) if conv.course_id else None
-                last, first, code = users[-1], len(users) == 1, course.code if course else None
-                if conv.mode == "canvas":
-                    prompt = prompts.canvas_prompt(last.text, last.canvas or {}, last.photos or [], first, code)
-                elif last.canvas:  # a Tutor session, from the canvas beside it
-                    prompt = prompts.session_canvas_prompt(last.text, last.canvas, last.photos or [], item, self.tz,
-                                                           first, conv.mode, code)  # fmt: skip
+                code = course.code if course else None
+                if side == AMPERSAND:
+                    instructions = prompts.ampersand_instructions(self.now(), self.tz, conv.mode, course, item,
+                                                                  self._notes(code), self._docs(s, item))  # fmt: skip
+                    # Ampersand's chats don't wait behind plans: they don't use the workspace or its snapshot.
+                    asking = self.client.ask(f"chat:{conv.id}", last.text, instructions, model=model,
+                                             history=prompts.transcript(before), catch_up=prompts.handover(gap, False))  # fmt: skip
                 else:
-                    prompt = prompts.chat_prompt(last.text, item, self.tz, first=first, mode=conv.mode, course=code)
-                    prompt = prompts.with_photos(prompt, last.photos or [])
-            reply = await self._ask(f"chat:{conv.id}", prompt)
+                    text = prompts.handover(gap, first) + last.text
+                    if conv.mode == "canvas":
+                        prompt = prompts.canvas_prompt(text, last.canvas or {}, last.photos or [], first, code)
+                    elif last.canvas:  # a Tutor session, from the canvas beside it
+                        prompt = prompts.session_canvas_prompt(text, last.canvas, last.photos or [], item, self.tz,
+                                                               first, conv.mode, code)  # fmt: skip
+                    else:
+                        prompt = prompts.chat_prompt(text, item, self.tz, first=first, mode=conv.mode, course=code)
+                        prompt = prompts.with_photos(prompt, last.photos or [])
+                    asking = self._ask(f"chat:{conv.id}", prompt, model)
+            reply = await asking
             with self.Session.begin() as s:
                 self._save_briefs(s, reply)
                 answer = s.get(Message, message_id)
                 answer.text, answer.cost, answer.status = reply.text or "(no answer)", reply.cost, "ready"
+                answer.model = reply.model or model
         except Exception as e:
             self._fail(Message, message_id, e)
+
+    def _notes(self, course_code: str | None) -> str:
+        """The agent's notes on this student for a course (notes/<course>.md in its workspace), if it has any."""
+        if not course_code or not self.notes_dir.is_dir():
+            return ""
+        want = re.sub(r"[^a-z0-9]", "", course_code.lower())
+        for path in sorted(self.notes_dir.glob("*.md")):
+            if re.sub(r"[^a-z0-9]", "", path.stem.lower()) == want:
+                return path.read_text(encoding="utf-8", errors="replace")
+        return ""
+
+    def _docs(self, s: Session, item: ItemOut | None) -> list[tuple[Document, str]]:
+        """The text of the library documents tied to an item (its spec, its description), to send Ampersand."""
+        if item is None:
+            return []
+        ids = s.scalars(select(Item.source_id).where(or_(Item.id == item.id, Item.group_id == item.id))).all()
+        docs = s.scalars(
+            select(Document).where(
+                Document.item_source_id.in_(ids), Document.removed_at.is_(None), Document.text_path.is_not(None)
+            )
+        ).all()  # fmt: skip
+        out = []
+        for d in docs:
+            path = (self.library_dir / d.text_path).resolve()
+            if path.is_relative_to(self.library_dir.resolve()) and path.is_file():
+                out.append((d, path.read_text(encoding="utf-8", errors="replace")))
+        return out
 
     # -- mornings --------------------------------------------------------------------------------
 
     async def morning(self) -> None:
         health = await self.client.health()
-        if not usable(health, self.config.agent.backup):
-            log.info("no morning plan: %s", problem(health, self.config.agent.backup))
+        if not usable(health, self.config.agent.backup, self.picks.agent):
+            log.info("no morning plan: %s", problem(health, self.config.agent.backup, self.picks.agent))
             return
         for item_id in await asyncio.to_thread(self.briefs_wanted):
             await self.run_brief(self.new_brief(item_id))
@@ -407,15 +498,21 @@ def _record(row: Plan | Brief, reply: AgentReply, now: datetime) -> None:
     row.answer, row.model, row.cost, row.seconds, row.finished_at = reply.text, reply.model, reply.cost, reply.seconds, now
 
 
-def usable(health: dict[str, Any], backup: str = "") -> bool:
-    return problem(health, backup) is None
+def usable(health: dict[str, Any], backup: str = "", model: str | None = None) -> bool:
+    return problem(health, backup, model) is None
 
 
-def problem(health: dict[str, Any], backup: str = "") -> str | None:
+def problem(health: dict[str, Any], backup: str = "", model: str | None = None) -> str | None:
+    """What stops the agent answering with `model` (the plans pick; Claude when None), or None."""
     if not health.get("ok"):
         return health.get("error") or "The agent container isn't answering."
     if not health.get("prime_agent"):
         return "prime-agent isn't installed in the agent container: set PRIME_AGENT_DIR in .env."
+    provider = (model or "anthropic/").split("/")[0]
+    if provider != "anthropic":
+        if provider not in (health.get("logins") or []):
+            return f"prime-agent isn't signed in to {provider}: see the README, or pick Claude in the Models menu."
+        return None
     if not health.get("api_key") and not (backup and backup.split("/")[0] in (health.get("logins") or [])):
         return "Add your Claude API key to .env as ANTHROPIC_API_KEY, then restart the stack."
     return None

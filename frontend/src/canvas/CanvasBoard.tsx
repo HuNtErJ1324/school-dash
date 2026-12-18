@@ -413,8 +413,9 @@ function addToCanvas(
     if ("title" in a) on.title(a.title);
     if ("problem" in a) on.problem(a.problem);
   }
-  const added = draw(actions, frame, messageId);
+  const { elements: added, files } = draw(actions, frame, messageId);
   if (!added.length) return;
+  if (files.length) ex.addFiles(files); // a sketch's image, before the element that shows it
   ex.updateScene({ elements: [...ex.getSceneElementsIncludingDeleted(), ...added], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   const [x1, y1, x2, y2] = getVisibleSceneBounds(ex.getAppState());
   if (!added.every((e) => e.x >= x1 && e.y >= y1 && e.x + e.width <= x2 && e.y + e.height <= y2)) {

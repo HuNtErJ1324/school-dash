@@ -2,7 +2,15 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Conversation, Course, Item, TutorMode } from "../api";
 import { Composer, MessageList } from "../agent/Chat";
-import { useAgent, useAsk, useConversation, useConversations, useDeleteConversation } from "../agent/hooks";
+import {
+  useAgent,
+  useAsk,
+  useConversation,
+  useConversationModel,
+  useConversations,
+  useDeleteConversation,
+} from "../agent/hooks";
+import { modelLabel, ModelSelect } from "../agent/Models";
 import { courseStyle } from "../courses";
 import { hourFloor, useAllCourses, useCourses, useItems, useNow, useTimezone } from "../hooks";
 import { Link, navigate } from "../router";
@@ -139,12 +147,19 @@ function NewSession() {
   const [courseId, setCourseId] = useState<string | null>(null);
   const [mode, setMode] = useState<TutorMode>("explain");
   const [itemId, setItemId] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null); // null: the Models menu's tutor pick
   const upcoming = useUpcoming(courseId);
   const focus = upcoming.find((i) => i.id === itemId) ?? null;
+  const model = picked ?? agent.data?.tutor_model ?? null;
 
   const start = (text: string, photos: string[], done: () => void) =>
     ask.mutate(
-      { id: null, text, photos, start: { courseId: courseId ?? focus?.course?.id ?? null, mode, itemId: focus?.id ?? null } },
+      {
+        id: null,
+        text,
+        photos,
+        start: { courseId: courseId ?? focus?.course?.id ?? null, mode, itemId: focus?.id ?? null, model },
+      },
       {
         onSuccess: (c) => {
           done();
@@ -205,6 +220,18 @@ function NewSession() {
           </div>
         </fieldset>
       )}
+      {agent.data && model && agent.data.models.length > 1 && (
+        <div className="tutor-field tutor-model">
+          <span className="field-label">With</span>
+          <ModelSelect label="Model for this session" value={model} models={agent.data.models} onChange={setPicked} />
+          {agent.data.models.find((m) => m.id === model)?.text_only && (
+            <span className="field-help">
+              It reads and writes text only: it gets this course&apos;s notes and the item&apos;s documents, and photos
+              go to {modelLabel(agent.data.agent_model, agent.data.models)}.
+            </span>
+          )}
+        </div>
+      )}
       {agent.data && !agent.data.ready ? (
         <p className="quiet">{agent.data.problem ?? "The agent isn't set up."}</p>
       ) : (
@@ -264,6 +291,7 @@ function Session({ id, canvas }: { id: number; canvas: boolean }) {
         <p className="session-meta">
           {course && <span className="course-code">{course.code}</span>}
           <span>{modeLabel(c.mode)}</span>
+          <SessionModel conversation={c} />
           {spent > 0 && <span>${spent.toFixed(2)} so far</span>}
           <button
             type="button"
@@ -294,6 +322,36 @@ function Session({ id, canvas }: { id: number; canvas: boolean }) {
       {/* Below the reply box, so scrolling to it shows the whole last message above the pinned box. */}
       <div ref={end} />
     </article>
+  );
+}
+
+/** Which model the session talks to. Switching hands the new one the conversation so far. */
+function SessionModel({ conversation: c }: { conversation: Conversation }) {
+  const agent = useAgent();
+  const switchTo = useConversationModel(c.id);
+  const models = agent.data?.models ?? [];
+  const current = c.model ?? agent.data?.tutor_model;
+  if (!current || models.length < 2) return current ? <span>{modelLabel(current, models)}</span> : null;
+  const textOnly = models.find((m) => m.id === current)?.text_only;
+  return (
+    <span
+      className="session-model"
+      title={
+        textOnly
+          ? `Text only: photos and the canvas go to ${modelLabel(agent.data?.agent_model, models)}`
+          : "The model this session talks to. Switching tells it what was said so far."
+      }
+    >
+      <ModelSelect
+        className="session-model-select"
+        label="Model for this session"
+        value={current}
+        models={models}
+        disabled={switchTo.isPending || c.messages.at(-1)?.status === "running"}
+        onChange={(model) => switchTo.mutate(model)}
+      />
+      {switchTo.isError && <span className="problem">{switchTo.error.message}</span>}
+    </span>
   );
 }
 

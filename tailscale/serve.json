@@ -8,8 +8,5 @@
         "/": { "Proxy": "http://app:8000" }
       }
     }
-  },
-  "AllowFunnel": {
-    "${TS_CERT_DOMAIN}:443": false
   }
 }

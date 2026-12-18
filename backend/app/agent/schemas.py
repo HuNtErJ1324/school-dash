@@ -73,6 +73,7 @@ class MessageOut(BaseModel):
     photos: list[str] = Field(default_factory=list)  # ids: /api/uploads/<id>
     canvas: dict[str, Any] | None = None  # from the Canvas tab: {"kind", "snapshot", "size", "note"}
     error: str | None
+    model: str | None = None  # an answer's: the "provider/model" that wrote it
     cost: float | None
     created_at: datetime
 
@@ -90,6 +91,7 @@ class ConversationOut(BaseModel):
     item_id: int | None
     course_id: str | None
     mode: str
+    model: str | None = None  # "provider/model" it answers with
     canvas_id: int | None = None  # its canvas (api_canvas.py), if it has opened one
     created_at: datetime
     updated_at: datetime

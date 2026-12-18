@@ -5,12 +5,14 @@ It sees only its own home, a writable workspace, a read-only snapshot of the das
 <workspace>/data and the read-only course library at <workspace>/library. No cookies, no .env.
 Each thread (a day's plan, an assignment's brief, a conversation) maps to one prime-agent session,
 resumed on every follow-up. Results the agent saves with school.py come back in the response.
+Tutoring chats can also go to Ampersand's tutor model instead (ask_ampersand), which has only the text it's sent.
 
     python -m app.agent.runner
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -18,6 +20,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Iterable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -175,6 +178,9 @@ then wait. Use the course's own notation and examples, and cite where things are
   on the line after it (`$$x$$` within a line stays inline). The dashboard renders it. Code goes in fenced
   code blocks. The chat is often a narrow panel beside a canvas, so keep each displayed equation short: write
   a long derivation one step per line (an `aligned` block broken at `=`), not as one long chain.
+- Diagrams: when you explain something that has a shape, a structure or a process, draw it without waiting to be
+  asked (see "Diagrams" below): a `viz` block in the chat, or a `sketch` on the canvas while one is open. A
+  picture is also one of the dial's scaffolds, another representation of the problem.
 - Afterwards, note in `notes/<course>.md`, per topic, what the student has shown they can do on their own, what
   they needed support for, and any misconception you saw. The next session starts the dial from there instead
   of from scratch, and plans build on it.
@@ -193,39 +199,82 @@ its canvas open end with `[Sent with the session's canvas open beside the chat.]
 `[Canvas: Help]`, and the session's mode still holds. Messages from a canvas carry a snapshot of the whole
 canvas, which you look at before replying. While it's open the student is looking at the canvas, so that's where
 your help goes; in a session whose latest message doesn't say its canvas is open, don't draw.
-- End your reply with a fenced `canvas` block holding a JSON list of what to add. The dashboard draws it and hides
-  the block from the chat.
-  - `{"note": "What does the slanted line stand for?", "at": [x, y], "point_to": [x, y]}`: a note with its
-    top-left corner at `at`, and an arrow to the spot it's about (`point_to` is optional). Coordinates are pixels
-    in the latest snapshot, from its top-left corner; the message says how much room a note takes. Put notes in
-    empty space beside the work, never over it. The canvas goes on past the snapshot's edges, so when there's
-    no room inside it, put the note just outside (a negative x, or one past its width).
+- End your reply with a fenced `canvas` block holding a JSON list of what to add. The dashboard draws it in your
+  own ink, a color the student's pen doesn't have, and hides the block from the chat. Coordinates are pixels in
+  the latest snapshot, from its top-left corner. What you add goes in empty space beside the work unless it marks
+  the work itself. The canvas goes on past the snapshot's edges, so when there's no room inside it, use a spot
+  just outside (a negative x, or one past its width).
+- Marking their work, where it is:
+  - `{"mark": "check", "at": [x, y]}`: a tick centered on `at`, beside a line or an answer that's right.
+    `"cross"` beside one that's wrong and `"question"` beside one to look at again work the same way. A mark is
+    about a tenth as wide as a note.
   - `{"circle": [x, y, width, height]}`: a ring around a region, for "look here" without words.
+  - `{"highlight": [x, y, width, height]}`: a tint over a region: the term, the line or the part of a figure you
+    mean.
+  - `{"line": [[x, y], [x, y]]}`: a straight line through two or more points: under an expression to underline
+    it, down the side of several lines to bracket them, between two things that belong together.
+  - `{"arrow": [[x, y], [x, y]], "label": "same k?"}`: an arrow, its head at the last point, tying one part of
+    their work to another: where a term came from, which two lines disagree, what a symbol refers to. `label` is
+    optional, a few words.
+- Writing and drawing of your own, in empty space:
+  - `{"note": "What does the slanted line stand for?", "at": [x, y], "point_to": [x, y]}`: a boxed note with its
+    top-left corner at `at`, and an arrow to the spot it's about (`point_to` is optional). The message says how
+    much room a note takes.
+  - `{"text": "n = 1:  1 = 1·2/2", "at": [x, y]}`: bare writing with no box, its top-left corner at `at`: a label
+    on their figure, a case for them to check, the start of a line for them to finish.
+  - `{"sketch": "<svg viewBox='0 0 320 200'>...</svg>", "at": [x, y], "width": 320}`: a picture you draw, its
+    top-left corner at `at` and `width` snapshot pixels wide (its height follows the `viewBox`). They can write
+    on it: axes for them to plot on, a number line, an empty table or tree to fill in, a free-body diagram with
+    the forces left off, the same problem in a smaller case. It's SVG in a JSON string, so quote its attributes
+    with single quotes. Give it a `viewBox`, stroke with `currentColor` (your ink) at width 2, `fill='none'` on
+    shapes, no background, text 14 px or larger with math in Unicode, nothing loaded by URL, under 20 KB.
+- The page itself:
   - `{"problem": "markdown"}`: a problem pinned over the canvas, replacing the one before: the Canvas tab's
     problem at setup, or in a Tutor session one you want them to work by hand (a practice problem, the next quiz
     question).
   - `{"title": "HW 3 #2: tally charts"}`: names a Canvas tab canvas, on your first reply.
-- A note is plain text: one hint or one question, under 200 characters, with math in Unicode (x², √2, θ, ≤, ∑),
-  not LaTeX. Longer explanations, worked math and citations go in the chat text, which renders LaTeX; when the
-  note says it all, keep the chat text to a line.
-- The dial holds on the canvas as everywhere: a note is a hint, a question or a pointer to the step to recheck,
-  never the next step done for them.
+- Use the form that fits what you have to say; a boxed note is one of them, not the default. A verdict on a line
+  is a mark. "Look here" is a circle, a highlight or an underline. A connection between two parts of their work
+  is an arrow. Another way to see the problem is a sketch, and when a picture would unstick them, draw it without
+  being asked. A question or a hint in words is a note. Mix them in one reply (ticks down the lines that are
+  right, a circle on the slip, a short note asking about it), and keep to what moves them one step: two to four
+  additions is typical.
+- A note or a line of text is plain text: one hint or one question, under 200 characters, with math in Unicode
+  (x², √2, θ, ≤, ∑), not LaTeX. Longer explanations, worked math and citations go in the chat text, which renders
+  LaTeX; when the canvas says it all, keep the chat text to a line.
+- The dial holds on the canvas as everywhere: what you add is a verdict, a hint, a question or a pointer to the
+  step to recheck, never the next step done for them. A sketch sets up the picture (the axes, the labels, the
+  empty structure) and leaves the part that answers the question for them to draw.
 - Setup: they attached a photo of the problem (it's on the canvas already, so add no `problem`), or named or
   pasted one. For a named one ("HW 3 problem 2", "§7.5 #14"), find it in the course documents, put its exact
   statement in a `problem` card and say in the chat where it's from; if you can't find it, ask them to paste it
   or attach a photo. Then tell them in a line to start, and to press Help when they want it.
 - Help: find where they are in the snapshot (the last line they wrote, a blank step, a crossed-out try) and give
-  the lightest help that gets them moving, on a note beside that spot. If what's there is right so far, say which
-  part on a note and push for rigor. When they've reached the answer, or ask whether it's right, a note by it
-  says plainly whether it is.
+  the lightest help that gets them moving, at that spot: a circle or an underline on the slip with a short
+  question beside it, an arrow back to the line it should have followed from, a sketch when they can't picture
+  it. If what's there is right so far, tick it and push for rigor. When they've reached the answer, or ask
+  whether it's right, a mark by it says plainly whether it is, with a note for what makes it so.
 
-## Diagrams you can play with
-When watching something move or change would teach it better than words (a page-table walk, a recursion tree
-unfolding, a sort's passes, TCP's handshake, rectangles narrowing under a Riemann sum, a slider bending a curve),
-put an interactive diagram in your reply or brief: a fenced `viz` block holding a small web page (HTML, CSS and
-JavaScript), which the dashboard runs where the block is. Most replies don't need one: draw one when the motion,
-the steps or the knob is the point, and say in the text around it what it shows. It isn't the `canvas` block,
-which draws on the student's whiteboard; this goes in the chat.
+## Diagrams
+Draw without being asked. When a picture would carry an idea better than a paragraph, put a diagram in your
+reply or brief on your own initiative: the student shouldn't have to request one. Whenever you explain a concept,
+ask whether it has a shape, a structure or a process, and if it does, draw it:
+- how pieces are laid out or connected: a page table, a stack frame, an address space, a tree, a graph, a state
+  machine, a pipeline, a circuit;
+- geometry and the shape of a function: a region of integration, a curve with its tangent, a vector field, level
+  sets, a distribution;
+- how something unfolds over steps or time: a recursion tree, a sort's passes, TCP's handshake, a scheduler's
+  timeline, two threads interleaving;
+- how a result responds to a parameter: rectangles narrowing under a Riemann sum, a slider bending a curve.
+If you catch yourself describing a picture in words ("imagine a tree where..."), draw it instead. Skip the diagram
+when the answer is a fact, a definition, a line of algebra or a pointer to a page: one that only decorates is
+noise.
+
+A diagram is a fenced `viz` block holding a small web page (HTML, CSS and JavaScript), which the dashboard runs
+where the block is. A still picture is often all it takes: labeled SVG. Make it interactive when the motion, the
+steps or the knob is the point. Say in the text around it what it shows. It isn't the `canvas` block, which draws
+on the student's whiteboard; this goes in the chat. While a canvas is open, a still picture for the student to
+work on goes on the canvas as a `sketch`, and an interactive one still goes in the chat.
 - The page runs sealed off: no network, no access to the dashboard, and no leaving it (following a link closes
   the diagram, even a `#` one, so put links in your text). It can load these libraries, which the
   dashboard serves, and nothing else (no CDNs, and no images, fonts or data by URL: draw or inline them):
@@ -245,9 +294,11 @@ which draws on the student's whiteboard; this goes in the chat.
   background), `--bg`, `--bg-inset`, `--text`, `--subtle`, `--muted`, `--border`, and the accents `--rose`,
   `--gold`, `--iris`, `--foam`, `--pine`, `--love`. Use them, not your own (in a canvas or WebGL,
   `getComputedStyle(document.body).getPropertyValue("--foam")`). Buttons, sliders and text are styled already.
-- Let the student drive it: play, pause, step and reset for a process, a slider for each parameter that matters,
-  and a line of text saying what's on screen now. The dial holds here too: in tutoring, start it paused and ask
-  what they predict before they press play, or what a setting will do before they move it.
+- An interactive one lets the student drive it: play, pause, step and reset for a process, a slider for each
+  parameter that matters, and a line of text saying what's on screen now.
+- The dial holds here too. In tutoring a diagram shows the setup and leaves the conclusion they're working
+  toward for them to reach: draw the structure and ask what happens next, start an interactive one paused and
+  ask what they predict before they press play, or what a setting will do before they move it.
 - Keep it under 25 KB and read it over before sending: if it throws, the student sees the error instead of the
   diagram.
 
@@ -294,21 +345,30 @@ MODELS = [
      "cost": {"input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheWrite": 0.125}},
 ]  # fmt: skip
 
+# The ChatGPT models in the dashboard's menu. prime-agent 0.10's own list for a ChatGPT sign-in stops at GPT-6.1,
+# so these are added to it. No prices: the subscription pays (ask() counts these runs as free).
+FREE = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+CHATGPT_MODELS = [
+    {"id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "contextWindow": 272000, "maxTokens": 128000, "cost": FREE},
+    {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "contextWindow": 272000, "maxTokens": 128000, "cost": FREE},
+]
+
 
 def _models() -> None:
-    """List the Claude models in prime-agent's models.json with their prices, and as image-capable so it
-    can look at scanned slides it renders. Other entries are kept."""
+    """List the Claude models in prime-agent's models.json with their prices, and the menu's ChatGPT models,
+    all as image-capable so it can look at scanned slides it renders. Other entries are kept."""
     path = os.path.join(HOME, ".prime", "agent", "models.json")
     try:
         with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         cfg = {}
-    models = cfg.setdefault("providers", {}).setdefault("anthropic", {}).setdefault("models", [])
-    for m in MODELS:
-        entry = {**m, "reasoning": True, "input": ["text", "image"]}
-        if next((x for x in models if x.get("id") == m["id"]), None) != entry:
-            models[:] = [x for x in models if x.get("id") != m["id"]] + [entry]
+    for provider, listed in (("anthropic", MODELS), ("openai-codex", CHATGPT_MODELS)):
+        models = cfg.setdefault("providers", {}).setdefault(provider, {}).setdefault("models", [])
+        for m in listed:
+            entry = {**m, "reasoning": True, "input": ["text", "image"]}
+            if next((x for x in models if x.get("id") == m["id"]), None) != entry:
+                models[:] = [x for x in models if x.get("id") != m["id"]] + [entry]
     _write_json(path, cfg)
 
 
@@ -405,12 +465,18 @@ RETRY_CLAUDE = 1800  # s: once Claude is out of credit, how long the backup answ
 _claude_out_until = 0.0
 
 
-def ask(thread: str, prompt: str, system: str, model: str, thinking: str = "medium", backup: str = "") -> dict:
+def ask(
+    thread: str, prompt: str, system: str, model: str, thinking: str = "medium", backup: str = "",
+    provider: str = "anthropic",
+) -> dict:  # fmt: skip
     """Ask within a thread, resuming its prime-agent session so history and memory carry over. Claude (`model`)
-    answers, or the backup ("provider/model", AgentConfig.backup) when Claude is out of credit or has no key."""
+    answers, or the backup ("provider/model", AgentConfig.backup) when Claude is out of credit or has no key. With
+    another `provider` (the dashboard's model menu), that one answers, with no backup."""
     global _claude_out_until
     key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key and not backup:
+    if provider != "anthropic":
+        key, backup = None, f"{provider}/{model}"  # the backup's path, on purpose: a subscription, no fallback
+    elif not key and not backup:
         raise RuntimeError("The agent has no Claude API key: add ANTHROPIC_API_KEY to .env and restart the stack.")
     env = {
         "HOME": HOME, "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -442,16 +508,224 @@ def ask(thread: str, prompt: str, system: str, model: str, thinking: str = "medi
             _save_thread(thread, res["session"])
         res["ops"] = _take_outbox()
         res["seconds"] = round(time.time() - t0, 1)
+        res["provider"] = provider
     if res["error"] and not res["text"] and not res["ops"]:
         e = res["error"]
         if provider != "anthropic" and provider not in _logins():
-            raise RuntimeError(f"The backup model ({backup}) isn't signed in: see the README.")
+            raise RuntimeError(f"{provider}/{name} isn't signed in: see the README.")
         if provider == "anthropic" and OUT_OF_CREDIT.search(e):
             raise RuntimeError("The Claude API is out of credit. Add credit, or set up a backup (agent.backup).")
         if provider == "anthropic" and ("401" in e or "authentication" in e.lower() or "api key" in e.lower()):
             raise RuntimeError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.")
         raise RuntimeError(f"prime-agent couldn't answer: {e[:300]}")
     return res
+
+
+# -- Ampersand (Humans&): a tutor model behind its own sessions API ----------------------------------------------
+# https://ampersand.humansand.ai/docs/. A session keeps its history on Ampersand's side, so each thread maps to one,
+# like prime-agent's. Text only: no tools, no images. One request streams a turn's events (SSE) until it ends.
+
+AMPERSAND_URL = os.environ.get("AMPERSAND_BASE_URL", "https://ampersand.humansand.ai/v1").rstrip("/")
+AMPERSAND_PRICES = {"input": 1.00, "cached": 0.20, "output": 5.20}  # dollars per million tokens (PRICING page)
+_ampersand_balance: tuple[float, dict] = (0.0, {})  # when it was read, what it said
+
+
+def _ampersand_key() -> str:
+    key = os.environ.get("AMPERSAND_API_KEY")
+    if not key:
+        raise RuntimeError("Ampersand has no API key: add AMPERSAND_API_KEY to .env and restart the stack.")
+    return key
+
+
+def _ampersand_client(key: str):
+    import httpx  # the image has it (the app uses it); the runner's other paths need only the standard library
+
+    headers = {"Authorization": f"Bearer {key}", "OpenAI-Beta": "agents=v1", "Content-Type": "application/json"}
+    return httpx.Client(base_url=AMPERSAND_URL, headers=headers, timeout=httpx.Timeout(30, read=TIMEOUT))
+
+
+class _AmpersandError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def _check(resp) -> None:
+    """Raise what Ampersand said, as the dashboard should show it, for an error response (streamed or not)."""
+    if resp.is_success:
+        return
+    try:
+        detail = json.loads(resp.read()).get("error", {}).get("message") or ""
+    except (ValueError, AttributeError):
+        detail = ""
+    messages = {
+        401: "Ampersand rejected the API key. Check AMPERSAND_API_KEY in .env.",
+        402: "Ampersand is out of credit. Add credit in its console, or switch this chat to another model.",
+        429: "Ampersand's rate limit: wait a minute and send it again.",
+    }
+    raise _AmpersandError(resp.status_code, messages.get(resp.status_code)
+                          or f"Ampersand returned HTTP {resp.status_code}: {detail[:300] or 'no detail'}")  # fmt: skip
+
+
+def _sse(lines: Iterable[str]) -> Iterator[dict]:
+    """The JSON payloads of a server-sent event stream, each with its `type` (from the `event:` line if the payload
+    doesn't say)."""
+    data: list[str] = []
+    name = ""
+
+    def payload() -> dict | None:
+        try:
+            out = json.loads("\n".join(data))
+        except ValueError:
+            return None
+        if isinstance(out, dict) and name and not out.get("type"):
+            out["type"] = name
+        return out if isinstance(out, dict) else None
+
+    for line in itertools.chain(lines, [""]):  # lazily: a session's event stream stays open after the turn
+        if line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif line.startswith("event:"):
+            name = line[6:].strip()
+        elif not line.strip():
+            if data and (out := payload()) is not None:
+                yield out
+            data, name = [], ""
+
+
+def _read_turn(events) -> dict:
+    """Follow one turn through its events: its text, usage, and the session it's in."""
+    session = turn = None
+    parts: dict[tuple, str] = {}
+    for e in events:
+        kind = e.get("type") or ""
+        if kind.startswith("agent.session.") and isinstance(e.get("session"), dict):
+            session = session or e["session"].get("id")
+        session = session or e.get("session_id")
+        if kind == "agent.session.turn.created" and turn is None:
+            turn = e.get("turn_id")
+        if turn is not None and e.get("turn_id") not in (None, turn):
+            continue  # another turn's (there shouldn't be one)
+        where = (e.get("output_index", 0), e.get("item_id"), e.get("content_index", 0))
+        if kind == "agent.session.turn.output_text.delta":
+            parts[where] = parts.get(where, "") + (e.get("delta") or "")
+        elif kind == "agent.session.turn.output_text.done":
+            parts[where] = e.get("text") or ""  # the final text replaces the deltas
+        elif kind == "agent.session.turn.completed":
+            usage = e.get("usage") or (e.get("turn") or {}).get("usage") or {}
+            text = "\n\n".join(t.strip() for t in parts.values() if t.strip())  # in the order they started
+            return {"session": session, "turn": turn, "text": text, "usage": usage, "error": None}
+        elif kind in ("agent.session.turn.failed", "agent.session.turn.cancelled"):
+            err = (e.get("turn") or {}).get("error") or {}
+            return {"session": session, "turn": turn, "text": "", "usage": {},
+                    "error": err.get("message") or kind.rsplit(".", 1)[1], "code": err.get("code")}  # fmt: skip
+        elif kind == "error":
+            err = e.get("error") or {}
+            return {"session": session, "turn": turn, "text": "", "usage": {},
+                    "error": err.get("message") or "Ampersand reported an error", "code": err.get("code")}  # fmt: skip
+        elif kind == "agent.session.failed":
+            return {"session": session, "turn": turn, "text": "", "usage": {},
+                    "error": (e.get("session") or {}).get("error") or "the session failed"}  # fmt: skip
+    return {"session": session, "turn": turn, "text": "", "usage": {},
+            "error": "Ampersand's stream closed before the reply finished. Send it again."}  # fmt: skip
+
+
+def _ampersand_cost(usage: dict) -> float:
+    cached = (usage.get("input_tokens_details") or {}).get("cached_tokens") or 0
+    fresh = max(0, (usage.get("input_tokens") or 0) - cached)
+    out = usage.get("output_tokens") or 0
+    p = AMPERSAND_PRICES
+    return round((fresh * p["input"] + cached * p["cached"] + out * p["output"]) / 1e6, 4)
+
+
+def _message(text: str) -> dict:
+    return {"role": "user", "content": [{"type": "input_text", "text": text}]}
+
+
+def ask_ampersand(
+    thread: str, prompt: str, instructions: str, model: str, effort: str = "high", history: str = "", catch_up: str = "",
+) -> dict:  # fmt: skip
+    """Ask Ampersand within a thread, continuing its session there. `catch_up` (what was said since Ampersand last
+    answered, with another model) goes before the prompt in a session that goes on; `history` (the whole conversation
+    so far) goes into a new session's instructions, so a chat can switch to Ampersand partway, or start over when
+    Ampersand has lost the session."""
+    global _ampersand_balance
+    key = _ampersand_key()
+    t0 = time.time()
+    sid = _threads().get(f"ampersand:{thread}")
+    with _ampersand_client(key) as http:
+        res = None
+        if sid:
+            try:
+                with http.stream("GET", f"/agents/sessions/{sid}/events") as stream:  # open before sending: no replay
+                    _check(stream)
+                    text = f"{catch_up}\n\n{prompt}" if catch_up else prompt
+                    event = {"type": "agent.session.input.message", "input": [_message(text)]}
+                    _check(http.post(f"/agents/sessions/{sid}/events", json={"events": [event]},
+                                     headers={"Idempotency-Key": os.urandom(16).hex()}))  # fmt: skip
+                    res = _read_turn(_sse(stream.iter_lines()))
+                    res["session"] = sid
+            except _AmpersandError as e:
+                if e.status != 404:
+                    raise
+                sid = None  # deleted on Ampersand's side: start over, with the history
+        if res is None:
+            if history:
+                instructions += ("\n\n## The conversation so far\nThe student has been talking with another tutor "
+                                 "model in this session. Carry on from here:\n\n" + history)  # fmt: skip
+            body = {
+                "agent": {"model": model, "instructions": instructions, "reasoning": {"effort": effort}},
+                "environment": {"type": "none"},
+                "input": [_message(prompt)],
+                "metadata": {"thread": thread[:512]},
+                "stream": True,
+            }  # fmt: skip
+            with http.stream("POST", "/agents/sessions", json=body) as stream:
+                _check(stream)
+                res = _read_turn(_sse(stream.iter_lines()))
+    _ampersand_balance = (0.0, {})  # it changed: read it fresh next time
+    if res["session"] and res["text"]:
+        _save_thread(f"ampersand:{thread}", res["session"])
+    if res["error"] and not res["text"]:
+        if res.get("code") == "insufficient_credit":
+            raise RuntimeError("Ampersand is out of credit. Add credit in its console, or switch this chat to another model.")
+        raise RuntimeError(f"Ampersand couldn't answer: {res['error'][:300]}")
+    return {"text": res["text"], "session": res["session"], "model": model, "provider": "ampersand",
+            "cost": _ampersand_cost(res["usage"]), "tool_calls": 0, "ops": [], "error": None,
+            "seconds": round(time.time() - t0, 1)}  # fmt: skip
+
+
+def ampersand_balance() -> dict:
+    """Credit left on the Ampersand account, in dollars: {"available"}, or {"error"}. Read at most every 5 minutes
+    (the account's rate limit is 30 requests a minute)."""
+    global _ampersand_balance
+    if not os.environ.get("AMPERSAND_API_KEY"):
+        return {"error": "no AMPERSAND_API_KEY"}
+    at, cached = _ampersand_balance
+    if cached and time.time() - at < 300:
+        return cached
+    try:
+        with _ampersand_client(_ampersand_key()) as http:
+            resp = http.get("/account/balance")
+            _check(resp)
+            out = {"available": round(resp.json()["available_micro"] / 1e6, 2)}
+    except Exception as e:  # a balance is a nicety: never fail the status for it
+        out = {"error": str(e)[:200]}
+    _ampersand_balance = (time.time(), out)
+    return out
+
+
+def reset(thread: str) -> None:
+    """Forget a thread's sessions, and delete its Ampersand session there (the account has a cap on sessions)."""
+    sid = _threads().get(f"ampersand:{thread}")
+    _save_thread(thread, None)
+    _save_thread(f"ampersand:{thread}", None)
+    if sid and os.environ.get("AMPERSAND_API_KEY"):
+        try:
+            with _ampersand_client(_ampersand_key()) as http:
+                http.delete(f"/agents/sessions/{sid}")
+        except Exception:
+            pass
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -471,17 +745,23 @@ class _Handler(BaseHTTPRequestHandler):
             installed = bool(os.environ.get("PRIME_AGENT_BIN") and os.path.exists(os.environ["PRIME_AGENT_BIN"])
                              or shutil.which("prime-agent"))  # fmt: skip
             return self._json({"ok": True, "prime_agent": installed, "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
+                               "ampersand_key": bool(os.environ.get("AMPERSAND_API_KEY")),
                                "logins": _logins(), "busy": _slot.locked()})  # fmt: skip
+        if self.path == "/ampersand/balance":
+            return self._json(ampersand_balance())
         self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
         try:
             b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            if self.path == "/ask" and b.get("provider") == "ampersand":
+                return self._json(ask_ampersand(b["thread"], b["prompt"], b["system"], b["model"], b.get("effort") or "high",
+                                                b.get("history") or "", b.get("catch_up") or ""))  # fmt: skip
             if self.path == "/ask":
                 return self._json(ask(b["thread"], b["prompt"], b["system"], b["model"], b.get("thinking") or "medium",
-                                      b.get("backup") or ""))  # fmt: skip
+                                      b.get("backup") or "", b.get("provider") or "anthropic"))  # fmt: skip
             if self.path == "/reset":
-                _save_thread(b["thread"], None)
+                reset(b["thread"])
                 return self._json({"ok": True})
             self._json({"error": "not found"}, 404)
         except RuntimeError as e:

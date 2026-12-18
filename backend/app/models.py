@@ -188,6 +188,7 @@ class Conversation(Base):
     item_id: Mapped[int | None]  # asked from an item's menu, or the item a tutoring session is about
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id"))
     mode: Mapped[str] = mapped_column(default="ask")  # ask, explain, quiz, review (see agent/prompts.py)
+    model: Mapped[str | None]  # "provider/model" it answers with (agent/choices.py); None: the tutor pick
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
@@ -206,6 +207,7 @@ class Message(Base):
     # Sent from a canvas: what the student did (setup, help, chat) and the snapshot of the canvas sent with it.
     canvas: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error: Mapped[str | None]
+    model: Mapped[str | None]  # an answer's: the "provider/model" that wrote it
     cost: Mapped[float | None]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 

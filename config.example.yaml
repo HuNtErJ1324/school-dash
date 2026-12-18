@@ -43,7 +43,15 @@ agent:
   thinking: medium # prime-agent's --thinking level
   # Answers instead when the Claude API is out of credit (or there's no key), as "provider/model".
   # openai-codex/... is a ChatGPT Plus/Pro subscription, once prime-agent is signed in (README). "" for none.
-  backup: openai-codex/gpt-6.1-sol
+  backup: openai-codex/gpt-6.2-sol
+  extra: [openai-codex/gpt-6.2-astra] # more "provider/model"s for the Models menu, picked on purpose only
+  # Humans& Ampersand's tutor model, for tutoring chats (needs AMPERSAND_API_KEY in .env). It reads and writes
+  # text only: no course library, photos or canvas, so it gets the session's course notes and the item's
+  # documents with each new chat, and messages with pictures go to the plans model. "" to leave it out.
+  ampersand: ampersand-tutor-v0.1
+  ampersand_effort: high # low, high or max: its reasoning budget per reply (8k, 16k, 32k tokens)
+  # Claude, the backup, the extras and Ampersand are all in the dashboard's Models menu (top right): one pick for plans
+  # and briefs, one for tutoring chats, and each Tutor session can switch.
 
 # The day's plan, made every morning (and whenever you press Plan again).
 planner:

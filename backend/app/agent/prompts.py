@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ..config import PlannerConfig
 from ..grades import CourseGrades
-from ..models import Document, Plan
+from ..models import Course, Document, Message, Plan
 from ..views import ItemOut
+from .choices import label
 from .context import SCHEDULE, is_open
 
 _STATUS = {"pending": "not submitted", "missing": "MISSING", "submitted": "submitted", "graded": "graded"}
@@ -20,7 +22,8 @@ def system(now: datetime, tz: ZoneInfo) -> str:
         "You are the study planner and tutor in a UW student's personal school dashboard. Your workspace's "
         "AGENTS.md explains the data, the course library, the school.py helpers and the rules: read it at the "
         "start of every new session and follow it. Homework, labs, psets and other assignments get the same help "
-        "as practice material, even where earlier messages in a session say otherwise. "
+        "as practice material, even where earlier messages in a session say otherwise. When you explain something "
+        "a picture would make clearer, draw the diagram without being asked. "
         f"It is now {_when(now, tz)}, {now.astimezone(tz).year} ({tz.key} time)."
     )
 
@@ -250,3 +253,102 @@ def with_photos(prompt: str, photos: list[str]) -> str:
     paths = ", ".join(f'"uploads/{p}.jpg"' for p in photos)
     count = f"{len(photos)} photo{'s' if len(photos) > 1 else ''}"
     return f"{prompt}\n\n[The student attached {count}. Look before replying: await attach_image({paths})]"
+
+
+# -- Ampersand's tutor: a chat model with no workspace, so its instructions carry what it needs ---------------------
+
+DOCS_CHARS = 120_000  # course material sent with a new Ampersand session (about 30k tokens, $0.03 at its prices)
+NOTES_CHARS = 20_000
+HISTORY_CHARS = 60_000
+
+
+def _tutoring_guide() -> str:
+    """AGENTS.md's tutoring guidance (the scaffold/rigor dial, what help to give, how to write math), without what
+    only the workspace can do: write notes, look at photos, draw diagrams or on the canvas."""
+    from .runner import AGENTS_MD
+
+    start, end = AGENTS_MD.index("### The dial: scaffold or push for rigor"), AGENTS_MD.index("### The shared canvas")
+    keep, skipping = [], False
+    for line in AGENTS_MD[start:end].splitlines():
+        if line.startswith("- "):
+            skipping = line.startswith(("- Afterwards, note in `notes/", "- Photos:", "- Diagrams:"))
+        elif not line.startswith("  "):
+            skipping = False
+        if not skipping:
+            keep.append(line)
+    text = "\n".join(keep).strip()
+    return re.sub(r"from what `notes/`\s+says", "from what the notes on this student say", text)
+
+
+def ampersand_instructions(
+    now: datetime, tz: ZoneInfo, mode: str, course: Course | None, item: ItemOut | None, notes: str,
+    docs: Sequence[tuple[Document, str]],
+) -> str:  # fmt: skip
+    """Everything Ampersand's tutor knows about a session besides the chat itself."""
+    name, instruction = MODES.get(mode, MODES["ask"])
+    lines = [
+        "You are the tutor in a UW student's personal school dashboard, in a tutoring chat. "
+        f"It is now {_when(now, tz)}, {now.astimezone(tz).year} ({tz.key} time).",
+        "",
+        "## This session",
+        f"Mode: {name}. " + (instruction or "A question about the course: answer it directly."),
+    ]
+    if course is not None:
+        lines.append(f"Course: {course.code}" + (f" ({course.name})" if course.name else ""))
+    if item is not None:
+        lines.append(f"About: {item_line(item, tz, set())[2:]}")
+    lines += [
+        "",
+        "## How to tutor",
+        _tutoring_guide(),
+        "",
+        "## What you have",
+        "You see only this chat's text and these instructions: you can't open the course's files, search the web or "
+        "see photos. The course material below is what the dashboard sent along. When the student needs a document "
+        "that isn't here, ask them to paste the part that matters; never guess what a course document says. Cite "
+        "the material below as links with a `doc:` address, like `[Lab 3 spec, p. 4](doc:52#page=4)`: the dashboard "
+        "opens the document at that page.",
+    ]
+    if notes.strip():
+        lines += ["", f"## Notes on this student ({course.code if course else 'this course'})",
+                  "The planner's notes from earlier sessions: what they've shown they can do, what they needed help "
+                  "with, misconceptions seen.", "", notes.strip()[:NOTES_CHARS]]  # fmt: skip
+    if docs:
+        lines += ["", "## Course material", "Text versions: PDF pages are marked `--- page N ---`."]
+        room = DOCS_CHARS
+        for d, text in docs:
+            if room <= 0:
+                lines += ["", f"(doc {d.id}, {d.title}: left out, no room)"]
+                continue
+            part, room = text[:room], room - len(text)
+            more = "" if len(part) == len(text) else "\n[… the rest is left out]"
+            lines += ["", f"### doc {d.id}: {d.title} ({d.kind}{f', {d.pages} pages' if d.pages else ''})", part + more]
+    return "\n".join(lines)
+
+
+_BLOCKS = re.compile(r"```(viz|canvas)\b.*?(?:```|\Z)", re.S)
+
+
+def transcript(messages: Sequence[Message], limit: int = HISTORY_CHARS) -> str:
+    """A conversation as text, for a model that wasn't in it: who said what, without diagrams' code."""
+    lines = []
+    for m in messages:
+        if m.status != "ready" or not m.text.strip():
+            continue
+        if m.role == "user":
+            extra = " [from the canvas]" if m.canvas else f" [with {len(m.photos)} photo(s)]" if m.photos else ""
+            lines.append(f"Student{extra}: {m.text.strip()}")
+        else:
+            text = _BLOCKS.sub(lambda b: "[notes on the canvas]" if b[1] == "canvas" else "[an interactive diagram]", m.text)
+            lines.append(f"Tutor ({label(m.model)}): {text.strip()}")
+    text = "\n\n".join(lines)
+    return text if len(text) <= limit else "[… earlier messages left out]\n\n" + text[-limit:]
+
+
+def handover(gap: str, first: bool) -> str:
+    """What another model said in this session that this one didn't see, to go before the student's message."""
+    if not gap:
+        return ""
+    head = ("[Earlier in this session the student talked with another tutor model. The conversation so far:]" if first
+            else "[Since your last reply, the student talked with another tutor model in this session:]")  # fmt: skip
+    return f"{head}\n{gap}\n[End of that. The student's new message:]\n\n"
