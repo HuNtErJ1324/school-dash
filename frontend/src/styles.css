@@ -612,6 +612,134 @@ a {
   flex: 1 1 280px;
 }
 
+/* The demo, on every page until your own config is in: iris, like the Setup sheet it links to. */
+.demo-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0 0 22px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--iris);
+  background: var(--bg-raised);
+  font-size: 0.875rem;
+}
+
+.demo-notice span {
+  flex: 1 1 280px;
+}
+
+.demo-notice b {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--iris);
+}
+
+.demo-notice code {
+  padding: 0.05em 0.4em;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--gold);
+  font-size: 0.9em;
+}
+
+.setup-toggle {
+  flex: none;
+}
+
+.source-setup {
+  justify-items: start;
+  font-size: 0.8125rem;
+}
+
+/* The Setup sheet: each part of the dashboard, whether it's connected, and the next step if it isn't. */
+.setup-list {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-part {
+  --state: var(--gold);
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--state);
+  background: var(--bg);
+  font-size: 0.875rem;
+}
+
+.setup-part.done {
+  --state: var(--pine);
+}
+
+.setup-part.optional {
+  --state: var(--muted);
+}
+
+.setup-part.problem {
+  --state: var(--love);
+}
+
+.setup-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.setup-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--rose);
+}
+
+.setup-state {
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  color: color-mix(in oklab, var(--state) 70%, var(--text));
+}
+
+.setup-status {
+  margin: 0;
+  color: var(--subtle);
+}
+
+.setup-part.problem .setup-status {
+  color: var(--love);
+}
+
+.setup-step {
+  margin-top: 2px;
+}
+
+.setup .setup-step pre {
+  margin: 6px 0 4px;
+}
+
+.setup-step .setup-logins {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-foot {
+  margin-top: 16px;
+  font-size: 0.8125rem;
+}
+
 .cookie-form {
   display: grid;
   gap: 6px;

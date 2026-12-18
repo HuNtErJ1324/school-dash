@@ -8,6 +8,7 @@ import { CookieLine } from "./Logins";
 import { Board, TutorPage } from "./pages";
 import { useQuarter } from "./quarter";
 import { Link } from "./router";
+import { SetupButton } from "./Setup";
 import { ago, longDate } from "./time";
 
 export type Page = "board" | "tutor";
@@ -41,6 +42,7 @@ export function Header({ page, tutorPath, editing, onToggleEditing }: {
       </nav>
       <div className="masthead-actions">
         <SyncStatus now={now} />
+        <SetupButton />
         <ModelsMenu />
         {page === "board" && (
           <button
@@ -147,6 +149,9 @@ function SyncStatus({ now }: { now: number }) {
               <CookieLine source={s} now={now} />
             </li>
           ))}
+          <li className="source source-setup">
+            <SetupButton inline />
+          </li>
         </ul>
       )}
     </div>

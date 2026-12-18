@@ -117,6 +117,15 @@ export interface Meta {
   quarter: string | null; // the current quarter, "26au"
   timezone: string;
   now: string;
+  demo: boolean; // made-up courses, until there's a config
+  setup: SetupInfo;
+}
+
+/** For the Setup sheet: where things go, so its steps say exactly what to do. */
+export interface SetupInfo {
+  docker: boolean; // the Docker image (docker compose up), not a dashboard you run yourself
+  config_path: string; // "config/config.yaml" in Docker
+  returning: boolean; // a demo beside your own data: your config.yaml hasn't moved into config/ yet
 }
 
 export interface QuarterInfo {

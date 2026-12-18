@@ -10,6 +10,7 @@ import { Board, TutorPage, tutorRoute } from "./pages";
 import { Retry, WhenLoaded } from "./preloadable";
 import { QuarterProvider, useQuarter } from "./quarter";
 import { takePendingScroll, usePath } from "./router";
+import { DemoNotice } from "./Setup";
 
 // The page you opened: its code starts coming now, alongside the first render, not once that's done.
 if (typeof window !== "undefined") void (tutorRoute(window.location.pathname) ? TutorPage : Board).preload();
@@ -53,6 +54,7 @@ export function App() {
     <QueryClientProvider client={client}>
       <QuarterProvider>
         <Header page={page} tutorPath={tutorPath} editing={editing} onToggleEditing={() => setEditing(!editing)} />
+        <DemoNotice />
         <QuarterNotice />
         <LoginNotice />
         <ScrollPlace path={path} shown={shown} ready={shown === page} />
