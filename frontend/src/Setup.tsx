@@ -5,6 +5,7 @@ import { api, type AgentStatus, type SetupInfo, type SourceStatus } from "./api"
 import { useAgent } from "./agent/hooks";
 import { useNow, useSources } from "./hooks";
 import { CookieLine, needsCookie, sourceLabel } from "./Logins";
+import { sameClock } from "./time";
 import { CloseIcon } from "./ui/icons";
 
 /**
@@ -84,7 +85,10 @@ const STATE_LABEL: Record<State, string> = {
   done: "Connected", todo: "Not yet", optional: "Optional", problem: "Needs a fix",
 };
 
-/** What's connected, and the next step for each part that isn't: courses, the planner and tutor, logins, phone. */
+/**
+ * What's connected, and the next step for each part that isn't: courses, the time zone, the planner and tutor,
+ * logins, phone.
+ */
 export function SetupDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const headingId = useId();
@@ -114,6 +118,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
       <div className="sheet-body">
         <ol className="setup-list">
           <Courses demo={meta?.demo ?? false} setup={setup} config={config} sources={list} />
+          {meta && <TimeZone zone={meta.timezone} demo={meta.demo} docker={setup.docker} config={config} />}
           <Agent status={agent.data} failed={agent.isError} docker={setup.docker} />
           <Logins sources={list} now={now} config={config} />
           <Phone docker={setup.docker} />
@@ -127,9 +132,10 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Part({ name, state, status, children }: {
+function Part({ name, state, label, status, children }: {
   name: string;
   state: State;
+  label?: string; // in place of the state's own ("Connected")
   status: ReactNode;
   children?: ReactNode;
 }) {
@@ -137,7 +143,7 @@ function Part({ name, state, status, children }: {
     <li className={`setup-part ${state}`}>
       <div className="setup-part-head">
         <h3 className="setup-name">{name}</h3>
-        <span className="setup-state">{STATE_LABEL[state]}</span>
+        <span className="setup-state">{label ?? STATE_LABEL[state]}</span>
       </div>
       <p className="setup-status">{status}</p>
       {children && <div className="setup-step md">{children}</div>}
@@ -214,6 +220,75 @@ function Courses({ demo, setup, config, sources }: {
       <p>
         More sources (Gradescope, the Canvas API, course calendars) go in <code>{config}</code>; then {restart}.
       </p>
+    </Part>
+  );
+}
+
+/** This computer's time zone, as the browser has it ("Europe/Berlin"); "" if it doesn't say. */
+function localZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The time zone due dates and the day's plan go by: config.yaml's `timezone`, or the demo's TZ (both
+ * America/Los_Angeles unless set). Checked against this computer's, so someone elsewhere learns where to set theirs.
+ */
+function TimeZone({ zone, demo, docker, config }: { zone: string; demo: boolean; docker: boolean; config: string }) {
+  const name = "Time zone";
+  const here = localZone();
+  if (!here || sameClock(here, zone, Date.now())) {
+    return <Part name={name} state="done" label="Set" status={here ? `${zone}, as on this computer.` : zone} />;
+  }
+  const status = `Times are in ${zone}, but this computer is on ${here}.`;
+  if (!docker) {
+    return (
+      <Part name={name} state="todo" status={status}>
+        <p>
+          {demo ? (
+            <>
+              Start the demo with <code>TZ={here}</code> in its environment.
+            </>
+          ) : (
+            <>
+              Set <code>timezone: {here}</code> in <code>{config}</code>, then restart the dashboard.
+            </>
+          )}
+        </p>
+      </Part>
+    );
+  }
+  return (
+    <Part name={name} state="todo" status={status}>
+      {demo ? (
+        <ol>
+          <li>
+            Put yours in <code>.env</code> (<code>cp .env.example .env</code> first if there's none):
+            <pre>
+              <code>TZ={here}</code>
+            </pre>
+          </li>
+          <li>
+            Run <code>docker compose up -d</code>: the demo, and the containers' clocks, go by it.
+          </li>
+          <li>
+            Once you've made <code>config/config.yaml</code>, set its <code>timezone: {here}</code> too.
+          </li>
+        </ol>
+      ) : (
+        <ol>
+          <li>
+            In <code>config/config.yaml</code>, set <code>timezone: {here}</code>; and in <code>.env</code>, for the
+            containers' clocks, <code>TZ={here}</code>.
+          </li>
+          <li>
+            Run <code>docker compose up -d --force-recreate</code>.
+          </li>
+        </ol>
+      )}
     </Part>
   );
 }

@@ -84,6 +84,23 @@ test("on your own dashboard, Setup says what's connected", () => {
   assert.match(html, /Paste a new cookie/);
 });
 
+test("Setup says where to set your time zone when it isn't this computer's", (t) => {
+  const tz = process.env.TZ;
+  t.after(() => (tz === undefined ? delete process.env.TZ : (process.env.TZ = tz)));
+  process.env.TZ = "America/Los_Angeles";
+  assert.match(text(render(h(ui.SetupDialog, { onClose() {} }))), /Time zoneSetAmerica\/Los_Angeles, as on this computer/);
+  process.env.TZ = "Asia/Calcutta"; // the same clock as Asia/Kolkata, by another name
+  const kolkata = text(render(h(ui.SetupDialog, { onClose() {} }), { m: meta({ timezone: "Asia/Kolkata" }) }));
+  assert.match(kolkata, /Time zoneSetAsia\/Kolkata/);
+  process.env.TZ = "Europe/Berlin";
+  const demo = text(render(h(ui.SetupDialog, { onClose() {} })));
+  assert.match(demo, /Time zoneNot yetTimes are in America\/Los_Angeles, but this computer is on Europe\/Berlin/);
+  assert.match(demo, /TZ=Europe\/Berlin/);
+  const own = text(render(h(ui.SetupDialog, { onClose() {} }), { m: meta({ demo: false }), a: agent() }));
+  assert.match(own, /timezone: Europe\/Berlin/);
+  assert.match(own, /docker compose up -d --force-recreate/);
+});
+
 test("a source that isn't syncing, and an agent that isn't answering, need a fix", () => {
   const broken = source("canvas-feed", "canvas_feed", { last_run: { ok: false, finished_at: "2026-12-01T09:58:00Z", items_seen: 0, error: "404" } });
   const away = agent({ ready: false, problem: "The agent container isn't answering (ConnectError)." });

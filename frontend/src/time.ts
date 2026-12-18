@@ -54,6 +54,20 @@ export function minutesIntoDay(d: Date, tz: string): number {
   return get("hour") * 60 + get("minute");
 }
 
+/** Whether two timezones keep the same clock all year, as aliases do ("Asia/Calcutta" and "Asia/Kolkata"). */
+export function sameClock(a: string, b: string, now: number): boolean {
+  if (a === b) return true;
+  const year = new Date(now).getUTCFullYear();
+  try {
+    return [now, Date.UTC(year, 0, 15), Date.UTC(year, 6, 15)].every((t) => {
+      const d = new Date(t);
+      return dayKey(d, a) === dayKey(d, b) && minutesIntoDay(d, a) === minutesIntoDay(d, b);
+    });
+  } catch {
+    return false; // a timezone this browser doesn't know
+  }
+}
+
 /** "9am", "12pm". */
 export function hourLabel(hour: number): string {
   const h = hour % 12 || 12;

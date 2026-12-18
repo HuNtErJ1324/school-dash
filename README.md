@@ -38,6 +38,8 @@ owned by you. The dashboard has no login of its own, so it's published on this c
 
 - Port 8000 taken? Put `PORT=8001` in a `.env` file (`cp .env.example .env`) and run `docker compose up`
   again.
+- Not on Pacific time? Put yours in `.env` the same way (`TZ=Europe/Berlin`), and in `config/config.yaml`'s
+  `timezone` once you make it. **Setup** says if the dashboard's differs from your computer's.
 - On Linux, the containers run as whoever owns `data/` (you, on a fresh clone). If it says `data/` isn't
   writable, set `PUID` and `PGID` in `.env` to your `id -u` and `id -g`.
 
@@ -45,7 +47,8 @@ owned by you. The dashboard has no login of its own, so it's published on this c
 
 One link is enough to start: your Canvas calendar feed, which has every course's due dates.
 
-1. Copy the example config: `cp config/config.example.yaml config/config.yaml`
+1. Copy the example config: `cp config/config.example.yaml config/config.yaml`. Its first setting,
+   `timezone`, is Pacific time: put yours there if it isn't.
 2. In Canvas, open **Calendar** and copy the **Calendar Feed** link (bottom right). Put it in `.env`
    (`cp .env.example .env` first if you haven't), since anyone with it can read your calendar:
 
