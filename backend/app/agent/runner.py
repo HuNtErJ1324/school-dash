@@ -533,11 +533,14 @@ def _env(key: str | None = None) -> dict[str, str]:
     }  # fmt: skip
 
 
+def _kernel_venv() -> str:
+    return os.environ.get("PRIME_AGENT_KERNEL_VENV") or os.path.join(HOME, ".prime", "agent", "kernel-venv")
+
+
 def _kernel_path() -> None:
     """Lets the Python kernel `import school`. The kernel (a venv prime-agent keeps in its home) starts in the
     workspace but doesn't import from there, and ignores PYTHONPATH, so a .pth file in its site-packages adds it."""
-    venv = os.environ.get("PRIME_AGENT_KERNEL_VENV") or os.path.join(HOME, ".prime", "agent", "kernel-venv")
-    for site in glob.glob(os.path.join(venv, "lib", "python*", "site-packages")):
+    for site in glob.glob(os.path.join(_kernel_venv(), "lib", "python*", "site-packages")):
         path = os.path.join(site, "school-workspace.pth")
         try:
             if not os.path.isfile(path) or Path(path).read_text(encoding="utf-8").strip() != WORKSPACE:
@@ -549,8 +552,13 @@ def _kernel_path() -> None:
 def warm_kernel() -> None:
     """Sets up prime-agent's Python kernel before a request needs it (the first time, that downloads Python and
     its packages: a minute or so), so it can import school.py from the first request on. Requests wait for it.
-    Best effort: without it, a request sets the kernel up itself."""
+    Best effort: without it, a request sets the kernel up itself. The log says when it starts and ends, since
+    requests sent meanwhile wait without a word."""
     with _slot:
+        if not os.path.isdir(_kernel_venv()):
+            print("Setting up the Python kernel (the first start takes a minute or two; requests wait for it)...",
+                  flush=True)  # fmt: skip
+        t0 = time.time()
         try:
             p = subprocess.run([_bin(), "--prime-agent-bootstrap"], env=_env(), cwd=WORKSPACE, capture_output=True,
                                text=True, timeout=TIMEOUT)  # fmt: skip
@@ -559,7 +567,9 @@ def warm_kernel() -> None:
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             said = str(e)
         _kernel_path()
-    if said != "ready":
+    if said == "ready":
+        print(f"Python kernel ready ({time.time() - t0:.0f} s).", flush=True)
+    else:
         print(f"The Python kernel isn't set up yet ({said}); the first request sets it up.", flush=True)
 
 
@@ -910,22 +920,29 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
+        b: dict = {}
         try:
             b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            if self.path == "/ask" and b.get("provider") == "ampersand":
-                return self._json(ask_ampersand(b["thread"], b["prompt"], b["system"], b["model"], b.get("effort") or "high",
-                                                b.get("history") or "", b.get("catch_up") or ""))  # fmt: skip
-            if self.path == "/ask":
-                return self._json(ask(b["thread"], b["prompt"], b["system"], b["model"], b.get("thinking") or "medium",
-                                      b.get("backup") or "", b.get("provider") or "anthropic"))  # fmt: skip
             if self.path == "/reset":
                 reset(b["thread"])
                 return self._json({"ok": True})
-            self._json({"error": "not found"}, 404)
-        except RuntimeError as e:
-            self._json({"error": str(e)}, 400)
+            if self.path != "/ask":
+                return self._json({"error": "not found"}, 404)
+            if b.get("provider") == "ampersand":
+                res = ask_ampersand(b["thread"], b["prompt"], b["system"], b["model"], b.get("effort") or "high",
+                                    b.get("history") or "", b.get("catch_up") or "")  # fmt: skip
+            else:
+                res = ask(b["thread"], b["prompt"], b["system"], b["model"], b.get("thinking") or "medium",
+                          b.get("backup") or "", b.get("provider") or "anthropic")  # fmt: skip
         except Exception as e:
-            self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            said = str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}"
+            # A line in the agent's log (docker compose logs agent) for each request, failed or answered.
+            thread = (b.get("thread") if isinstance(b, dict) else None) or self.path
+            print(f"Couldn't {'reset' if self.path == '/reset' else 'answer'} {thread}: {said}", flush=True)
+            return self._json({"error": said}, 400 if isinstance(e, RuntimeError) else 500)
+        model = f"{res['provider']}/{res.get('model') or b['model']}"
+        print(f"Answered {b['thread']} with {model} in {res['seconds']} s.", flush=True)
+        self._json(res)
 
 
 def status() -> str:

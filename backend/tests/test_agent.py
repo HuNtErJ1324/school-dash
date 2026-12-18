@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import time as clock
@@ -169,6 +170,55 @@ def test_the_kernel_can_import_school_py(workspace, monkeypatch, tmp_path):
     monkeypatch.setattr(runner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, reply, ""))
     runner.ask("chat:1", "Hi", "system", "claude-opus-5-5")
     assert (site / "school-workspace.pth").read_text().strip() == str(workspace)
+
+
+def test_the_log_says_when_the_kernel_is_being_set_up(workspace, monkeypatch, tmp_path, capsys):
+    # The first setup takes a minute or two, and requests sent meanwhile wait: the log brackets it.
+    venv = tmp_path / "home" / ".prime" / "agent" / "kernel-venv"
+
+    def fake_run(cmd, **kw):
+        venv.mkdir(parents=True, exist_ok=True)
+        return subprocess.CompletedProcess(cmd, 0, stdout="ready", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner.warm_kernel()
+    first = capsys.readouterr().out
+    assert "Setting up the Python kernel (the first start takes a minute or two" in first
+    assert "Python kernel ready (" in first
+    runner.warm_kernel()  # later starts: it's there already
+    later = capsys.readouterr().out
+    assert "Setting up" not in later and "Python kernel ready (" in later
+    monkeypatch.setattr(runner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "no network"))
+    runner.warm_kernel()
+    assert "isn't set up yet (no network)" in capsys.readouterr().out
+
+
+def post(path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """The runner's HTTP handler, without a socket: (status, JSON) for a POST."""
+    handler = runner._Handler.__new__(runner._Handler)
+    raw = json.dumps(body).encode()
+    handler.path, handler.headers, handler.rfile = path, {"Content-Length": str(len(raw))}, io.BytesIO(raw)
+    sent: list[tuple[int, dict[str, Any]]] = []
+    handler._json = lambda obj, status=200: sent.append((status, obj))
+    handler.do_POST()
+    return sent[0]
+
+
+def test_the_log_has_a_line_for_each_request(workspace, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls))
+    ask = {"thread": "chat:4", "prompt": "Hi", "system": "s", "model": "claude-opus-5-5"}
+    status, body = post("/ask", ask)
+    assert status == 200 and body["text"] == "From claude-opus-5-5."
+    assert "Answered chat:4 with anthropic/claude-opus-5-5 in " in capsys.readouterr().out
+    # Failures too, with what the dashboard shows for them.
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, "529 Overloaded"))
+    status, body = post("/ask", {**ask, "thread": "plan:2026-12-01"})
+    assert status == 400 and "Overloaded" in body["error"]
+    assert "Couldn't answer plan:2026-12-01: prime-agent couldn't answer: 529 Overloaded" in capsys.readouterr().out
+    status, body = post("/ask", {"prompt": "no thread"})
+    assert status == 500 and body["error"] == "KeyError: 'thread'"
+    assert "Couldn't answer /ask: KeyError: 'thread'" in capsys.readouterr().out
 
 
 def test_ask_needs_an_api_key(workspace, monkeypatch):

@@ -8,7 +8,8 @@ home (sessions and memory, in `data/agent-home/`), a workspace with instructions
 (`school.py`), a read-only snapshot of the dashboard's database, and the course library, read-only. It gets
 the Claude API key (and a ChatGPT sign-in and an Ampersand key, if you give it them). It has no access to your
 cookies or `.env` file. Without a key it waits: its log says so (`docker compose logs agent`), and so does
-**Setup** in the dashboard.
+**Setup** in the dashboard. With one, the log says when it starts and finishes setting up its Python (the first
+time, a minute or two), and has a line for each request: who answered and how long it took, or why it failed.
 
 The demo uses the same home and workspace, so each of its requests tells the agent that the courses and the
 student are made up and to save nothing to its memory or `notes/`. Any notes on the demo's courses it keeps anyway
