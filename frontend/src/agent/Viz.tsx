@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { Answers } from "../api";
 import { CloseIcon } from "../ui/icons";
@@ -26,21 +26,34 @@ export const DiagramAsk = createContext<DiagramAsker | null>(null);
  *
  * Full screen lifts this same figure into the top layer as a popover, over everything (a brief's dialog, a
  * session's canvas), without moving it: a frame that moves reloads, and the student would lose their place.
+ *
+ * The frame starts once the figure comes near the screen, and then stays: a long chat's diagrams don't all load
+ * when it opens. Until then a box as tall as the page was last time keeps its room.
  */
 export function Viz({ source }: { source: string }) {
   const token = useMemo(newToken, []);
-  const doc = useMemo(() => vizDocument(source, token), [source, token]);
   const figure = useRef<HTMLElement>(null);
-  const [height, setHeight] = useState(START_HEIGHT);
+  const near = useNear(figure);
+  const [height, setHeight] = useState(() => heights.get(source) ?? START_HEIGHT);
   const [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [asked, setAsked] = useState(false);
   const conversation = useContext(DiagramAsk);
   const firstError = useCallback((message: string) => setError((had) => had ?? message), []);
+  const sized = useCallback(
+    (height: number) => {
+      setHeight(height);
+      heights.delete(source);
+      if (heights.size >= 200) heights.delete(heights.keys().next().value!);
+      heights.set(source, height);
+    },
+    [source],
+  );
   const stop = useCallback(() => setStopped(true), []);
   const exitFull = useCallback(() => {
-    if (figure.current?.matches(":popover-open")) figure.current.hidePopover();
+    // Where there are no popovers, asking whether one is open throws.
+    if (CAN_LIFT && figure.current?.matches(":popover-open")) figure.current.hidePopover();
   }, []);
 
   useEffect(() => {
@@ -53,7 +66,14 @@ export function Viz({ source }: { source: string }) {
       if (open) el.querySelector("iframe")?.focus(); // so its keys (Space, the arrows) work right away
     };
     el.addEventListener("toggle", toggled);
-    return () => el.removeEventListener("toggle", toggled);
+    return () => {
+      el.removeEventListener("toggle", toggled);
+      // Its chat hidden (a kept session, React's <Activity>): it mustn't stay over the next page, unseen, keeping it
+      // from scrolling (styles.css), and it's back in the chat when that shows again. The app may have closed it
+      // already (App.tsx), its toggle event still to come.
+      if (CAN_LIFT && el.matches(":popover-open")) el.hidePopover();
+      setFull(false);
+    };
   }, []);
   useEffect(() => {
     if (stopped) exitFull();
@@ -67,17 +87,20 @@ export function Viz({ source }: { source: string }) {
       popover="auto"
       aria-label={full ? "Interactive diagram, full screen" : undefined}
     >
-      {!stopped && (
-        <Frame
-          doc={doc}
-          token={token}
-          height={full ? undefined : height}
-          onHeight={setHeight}
-          onError={firstError}
-          onLeave={stop}
-          onEscape={exitFull}
-        />
-      )}
+      {!stopped &&
+        (near ? (
+          <Frame
+            source={source}
+            token={token}
+            height={full ? undefined : height}
+            onHeight={sized}
+            onError={firstError}
+            onLeave={stop}
+            onEscape={exitFull}
+          />
+        ) : (
+          <div className="viz-placeholder" style={{ height }} />
+        ))}
       <figcaption>
         {stopped ? (
           <span className="problem">The diagram went to another page or stopped responding, so it was closed.</span>
@@ -137,6 +160,25 @@ const MAX_HEIGHT = 1600; // styles.css also caps it at most of the screen
 const ASK_EVERY = 1000; // ms
 const PATIENCE = 3; // questions in a row the page can leave unanswered
 
+// How tall each diagram's page said it was, so it takes the same room when the chat is opened again.
+const heights = new Map<string, number>();
+
+/** Whether `el` has come within a screen or so of the view, in its scrolling box or the page. It stays true. */
+function useNear(el: RefObject<Element | null>): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const target = el.current;
+    if (near || !target) return;
+    const seen = new IntersectionObserver(([entry]) => entry?.isIntersecting && setNear(true), {
+      rootMargin: "800px 0px",
+      scrollMargin: "800px 0px",
+    });
+    seen.observe(target);
+    return () => seen.disconnect();
+  }, [el, near]);
+  return near;
+}
+
 /** The frame's secret, which only its page (FRAME_SCRIPT) can say. */
 function newToken(): string {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("");
@@ -152,8 +194,8 @@ function newToken(): string {
  * Tampering on the page can only stop the answers, never fake them. Not while the dashboard is hidden, when the
  * browser may hold the page's answers back.
  */
-function Frame({ doc, token, height, onHeight, onError, onLeave, onEscape }: {
-  doc: string;
+function Frame({ source, token, height, onHeight, onError, onLeave, onEscape }: {
+  source: string;
   token: string;
   height?: number;
   onHeight?: (height: number) => void;
@@ -161,6 +203,7 @@ function Frame({ doc, token, height, onHeight, onError, onLeave, onEscape }: {
   onLeave: () => void;
   onEscape?: () => void;
 }) {
+  const doc = useMemo(() => vizDocument(source, token), [source, token]);
   const frame = useRef<HTMLIFrameElement>(null);
   const heard = useRef(false); // from the page yet (a lazy frame waits to load)
   const unanswered = useRef(0);
@@ -286,8 +329,8 @@ export function vizDocument(source: string, token: string): string {
 <script type="importmap">${JSON.stringify(imports)}</script>
 <script>${FRAME_SCRIPT.replace("TOKEN", JSON.stringify(token))}</script>
 <style>
-@font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Regular.woff2") format("woff2"); font-weight: 400; }
-@font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Bold.woff2") format("woff2"); font-weight: 700; }
+@font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 :root { color-scheme: dark; ${palette} }
 html { scrollbar-color: var(--border-bright) var(--bg-raised); scrollbar-width: thin; }
 html, body { margin: 0; }

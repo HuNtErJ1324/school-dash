@@ -228,6 +228,13 @@ class Canvas(Base):
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
     scene: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # {"elements": [...], "appState": {...}}
     state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the page's own: replies drawn, snapshot frames
+    # One up with every save of the drawing: a page saves only over the revision it has (api_canvas.save_scene). A
+    # count rather than updated_at, which two saves within one tick of the clock (or a test's fixed one) would share.
+    revision: Mapped[int] = mapped_column(default=0)
+    # The revision the last save without a base made over a drawing (a page from before revisions, which wrote over
+    # whatever was there). Kept through the saves after it: what it lacks may be strokes it never saw, so a page whose
+    # drawing is older doesn't take them for erased (api_canvas.save_scene).
+    blind_at: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 

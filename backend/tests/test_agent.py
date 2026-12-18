@@ -852,6 +852,10 @@ def test_another_model_reads_cards_as_text():
     text = prompts.transcript([Message(role="assistant", status="ready", text=f"Check.\n{card}\n{road}", model=None)])
     assert "[Question card] Which is cached?\n  (A) Pages\n  (B) Translations" in text
     assert "[Roadmap to TLB misses, at step 2: Paging → The TLB]" in text and "```" not in text
+    # A question with a code block in it is still read as one card.
+    code = '```check\n{"question": "What prints?\\n```c\\nputs(\\"hi\\");\\n```", "again": true}\n```'
+    text = prompts.transcript([Message(role="assistant", status="ready", text=f"Again.\n{code}\nGo.", model=None)])
+    assert '[Question card] What prints?\n```c\nputs("hi");\n```' in text and text.endswith("Go.")
 
 
 def test_agents_md_explains_cards_and_the_map(workspace):

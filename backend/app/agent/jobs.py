@@ -375,7 +375,8 @@ class Assistant:
         answers: Answers | None = None,
     ) -> int:  # fmt: skip
         """Add the student's message and start the answer. Answers to the cards in a tutor's message come as
-        `answers`, written out as the message's text (with any `text` typed beside them after it)."""
+        `answers`, written out as the message's text (with any `text` typed beside them after it). An answer worked
+        on the canvas is in the snapshot `canvas` carries, so it can't come without one."""
         now = self.now()
         with self.Session.begin() as s:
             conv = s.get(Conversation, conv_id)
@@ -387,6 +388,8 @@ class Assistant:
                 asked = s.get(Message, answers.message_id)
                 if asked is None or asked.conversation_id != conv_id or asked.role != "assistant":
                     raise ValueError("those answers aren't to a message of this session's tutor")
+                if any(c.on_canvas for c in answers.cards) and not (canvas or {}).get("snapshot"):
+                    raise ValueError("an answer on the canvas needs a snapshot of the canvas")
                 text = "\n\n".join(t for t in (prompts.answers_text(answers), text.strip()) if t)
             if not text.strip():
                 raise ValueError("the message is empty")
@@ -463,7 +466,7 @@ class Assistant:
                         text = (f"[Study source: library doc {source.id}. Read it with school.read before "
                                 "asking questions. Cite the relevant page after the student tries. If unavailable, "
                                 "ask for an excerpt.]\n\n" + text)
-                    if last.canvas:  # from the session's canvas, open beside its chat
+                    if last.canvas:  # with the session's canvas: open beside the chat, or closed (canvas["where"])
                         prompt = prompts.session_canvas_prompt(text, last.canvas, item, self.tz, first, conv.mode, code,
                                                                focus)  # fmt: skip
                     else:

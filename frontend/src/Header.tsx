@@ -5,14 +5,17 @@ import { api, type SourceStatus } from "./api";
 import { ModelsMenu } from "./agent/Models";
 import { useNow, useSources, useTimezone } from "./hooks";
 import { CookieLine } from "./Logins";
+import { Board, TutorPage } from "./pages";
 import { useQuarter } from "./quarter";
 import { Link } from "./router";
 import { ago, longDate } from "./time";
 
 export type Page = "board" | "tutor";
 
-export function Header({ page, editing, onToggleEditing }: {
+/** `tutorPath`: where you last were on the Tutor page, which its tab goes back to from the board. */
+export function Header({ page, tutorPath, editing, onToggleEditing }: {
   page: Page;
+  tutorPath: string;
   editing: boolean;
   onToggleEditing: () => void;
 }) {
@@ -25,10 +28,14 @@ export function Header({ page, editing, onToggleEditing }: {
         <QuarterPicker />
       </div>
       <nav className="tabs" aria-label="Pages">
-        <Link to="/" aria-current={page === "board" ? "page" : undefined}>
+        <Link to="/" aria-current={page === "board" ? "page" : undefined} {...fetchAhead(Board)}>
           Board
         </Link>
-        <Link to="/tutor" aria-current={page === "tutor" ? "page" : undefined}>
+        <Link
+          to={page === "tutor" ? "/tutor" : tutorPath}
+          aria-current={page === "tutor" ? "page" : undefined}
+          {...fetchAhead(TutorPage)}
+        >
           Tutor
         </Link>
       </nav>
@@ -48,6 +55,15 @@ export function Header({ page, editing, onToggleEditing }: {
       </div>
     </header>
   );
+}
+
+/**
+ * A tab's page's code, fetched as soon as you point at the tab, focus it or press it (a phone has no pointing, and
+ * a press comes a little before the click), in case App hasn't fetched it ahead yet.
+ */
+function fetchAhead(code: { preload(): unknown }) {
+  const warm = () => void code.preload();
+  return { onPointerEnter: warm, onFocus: warm, onPointerDown: warm };
 }
 
 /** Which quarter the dashboard shows: the current one unless you pick another. */

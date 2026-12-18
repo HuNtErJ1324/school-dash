@@ -1,7 +1,7 @@
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { Responsive, useContainerWidth, type ResponsiveLayouts } from "react-grid-layout";
 
 import { PlusIcon } from "../ui/icons";
@@ -17,9 +17,13 @@ import { WidgetSettings } from "./WidgetSettings";
 const ROW_HEIGHT = 40;
 const GAP = 20;
 
-export function Board({ editing }: { editing: boolean }) {
+// Memoised: the board stays mounted, hidden, while you're on the Tutor page (App.tsx), and needn't render again
+// for every move there.
+export const Board = memo(function Board({ editing }: { editing: boolean }) {
   const { board, update, saveState } = useBoard();
-  const { width, containerRef, mounted } = useContainerWidth();
+  // Measured before the grid mounts: otherwise it lays out once at a guessed width, and on a phone builds the grid
+  // only to swap it for the stack.
+  const { width, containerRef, mounted } = useContainerWidth({ measureBeforeMount: true });
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
 
   // The grid needs each widget's minimum size; the saved board doesn't store it.
@@ -90,7 +94,7 @@ export function Board({ editing }: { editing: boolean }) {
       )}
     </main>
   );
-}
+});
 
 function withMinimums(board: BoardState): ResponsiveLayouts {
   const type = new Map(board.widgets.map((w) => [w.id, w.type]));

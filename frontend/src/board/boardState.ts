@@ -1,7 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
 
 import { api, type SavedBoard } from "../api";
+import { boardQuery } from "../hooks";
 import { definition, isWidgetType, type WidgetType } from "../widgets/registry";
 
 export const BREAKPOINTS = { lg: 1000, md: 0 } as const; // grid container widths in px
@@ -164,41 +165,55 @@ export function stackOrder(board: BoardState): WidgetInstance[] {
 
 export type SaveState = "idle" | "saving" | "saved" | "failed";
 
+interface Loaded {
+  board: BoardState;
+  from: SavedBoard | null | undefined; // the server's copy it came from (undefined: the server couldn't be reached)
+  edited: boolean; // changed here since: a newer copy from the server no longer replaces it
+  unsaved: boolean;
+}
+
 /** The board, loaded from the server and saved back (debounced) whenever it changes. */
 export function useBoard(name = "default") {
-  const query = useQuery({ queryKey: ["board", name], queryFn: () => api.board(name), staleTime: Infinity, retry: 1 });
-  const [board, setBoard] = useState<BoardState | null>(null);
-  const current = useRef<BoardState | null>(null);
-  const unsaved = useRef(false);
-  const save = useMutation({ mutationFn: (b: BoardState) => api.saveBoard(name, b) });
+  const client = useQueryClient();
+  const options = boardQuery(name);
+  const query = useQuery(options);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const save = useMutation({
+    mutationFn: (b: BoardState) => api.saveBoard(name, b),
+    onSuccess: (saved) => {
+      // The copy kept for the next visit is the one saved, and isn't taken for a newer one from the server.
+      const kept = client.setQueryData(options.queryKey, saved);
+      setLoaded((l) => l && { ...l, from: kept });
+    },
+  });
 
-  // Load once. If the server can't be reached, start from the default and save nothing until you edit.
-  useEffect(() => {
-    if (current.current || query.isPending) return;
-    const { board: loaded, changed } = offerNewWidgets(normalize(query.data ?? null));
-    current.current = loaded;
-    unsaved.current = changed && !!query.data; // a saved board just got new widgets: keep them
-    setBoard(loaded);
-  }, [query.isPending, query.data]);
+  // Loaded while rendering, not in an effect, so it's there on the first render, even one that's hidden (App.tsx
+  // keeps pages in an <Activity>). The last visit's copy shows at once, and the server's replaces it when it comes,
+  // unless you've changed the board meanwhile. If the server can't be reached, start from the default and save
+  // nothing until you edit.
+  if (!query.isPending && (!loaded || (!loaded.edited && loaded.from !== query.data))) {
+    const { board, changed } = offerNewWidgets(normalize(query.data ?? null));
+    // A saved board that just got new widgets keeps them.
+    setLoaded({ board, from: query.data, edited: false, unsaved: changed && !!query.data });
+  }
 
   const update = useCallback((change: (b: BoardState) => BoardState) => {
-    if (!current.current) return;
-    const next = change(current.current);
-    if (next === current.current) return;
-    current.current = next;
-    unsaved.current = true;
-    setBoard(next);
+    setLoaded((l) => {
+      if (!l) return l;
+      const next = change(l.board);
+      return next === l.board ? l : { board: next, from: l.from, edited: true, unsaved: true };
+    });
   }, []);
 
   useEffect(() => {
-    if (!board || !unsaved.current) return;
+    if (!loaded?.unsaved) return;
     const timer = setTimeout(() => {
-      unsaved.current = false;
-      save.mutate(board);
+      setLoaded((l) => l && { ...l, unsaved: false });
+      save.mutate(loaded.board);
     }, 500);
     return () => clearTimeout(timer);
-  }, [board, save.mutate]);
+  }, [loaded, save.mutate]);
 
   const saveState: SaveState = save.isPending ? "saving" : save.isError ? "failed" : save.isSuccess ? "saved" : "idle";
-  return { board, update, saveState };
+  return { board: loaded?.board ?? null, update, saveState };
 }

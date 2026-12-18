@@ -74,6 +74,7 @@ class CardAnswer(BaseModel):
     answer: str = Field("", max_length=8000)  # the picked choice's text, or what they wrote; "" skipped it
     thinking: str = Field("", max_length=8000)  # why: the tutor's main evidence
     confidence: int | None = Field(None, ge=0, le=100)  # their chance of being right, as they judge it
+    on_canvas: bool = False  # worked on the session's canvas: the message carries its snapshot
 
 
 class RoadmapAnswer(BaseModel):
@@ -137,7 +138,7 @@ class MessageOut(BaseModel):
     status: str
     text: str
     photos: list[str] = Field(default_factory=list)  # ids: /api/uploads/<id>
-    canvas: dict[str, Any] | None = None  # from the session's canvas: {"kind", "snapshot", "size", "note"}
+    canvas: dict[str, Any] | None = None  # with the session's canvas: {"kind", "where", "snapshot", "size", "note"}
     answers: Answers | None = None  # a reply to the cards in the tutor's message before it
     error: str | None
     model: str | None = None  # an answer's: the "provider/model" that wrote it

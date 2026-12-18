@@ -4,11 +4,12 @@ the background; their rows say `running` until they're done, so pages poll."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -219,9 +220,27 @@ def _conversation(s: SessionDep, conv_id: int) -> Conversation:
     return conv
 
 
+def _version(conv: Conversation) -> str:
+    """A weak ETag for a conversation as get_conversation sends it. Messages are only ever added, and only the newest
+    (a running answer) changes after that, so its id and status stand for all of them."""
+    last = conv.messages[-1] if conv.messages else None
+    parts = (conv.id, conv.title, conv.item_id, conv.course_id, conv.mode, conv.model, conv.canvas_id,
+             conv.concept_ids, conv.created_at, conv.updated_at, len(conv.messages), last and last.id,
+             last and last.status)  # fmt: skip
+    return f'W/"{hashlib.blake2b(repr(parts).encode(), digest_size=12).hexdigest()}"'
+
+
 @router.get("/conversations/{conv_id}", response_model=ConversationOut)
-def get_conversation(conv_id: int, s: SessionDep) -> Any:
-    return _conversation(s, conv_id)
+def get_conversation(conv_id: int, request: Request, response: Response, s: SessionDep) -> Any:
+    conv = _conversation(s, conv_id)
+    # A poll while the tutor answers, or a look at a session that hasn't changed, gets a 304 instead of every message
+    # again. no-cache, so the browser always asks first: without it, it could reuse a stale copy by itself.
+    headers = {"ETag": _version(conv), "Cache-Control": "private, no-cache"}
+    seen = request.headers.get("if-none-match", "")
+    if any(tag.strip().removeprefix("W/") == headers["ETag"].removeprefix("W/") for tag in seen.split(",")):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return conv
 
 
 @router.post("/conversations", response_model=ConversationOut, status_code=202)

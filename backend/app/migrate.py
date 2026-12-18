@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 def upgrade(engine: Engine) -> None:
     Base.metadata.create_all(engine)
     inspector = inspect(engine)
+    added: set[str] = set()
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
             existing = {c["name"] for c in inspector.get_columns(table.name)}
@@ -33,6 +34,7 @@ def upgrade(engine: Engine) -> None:
                         raise RuntimeError(f"can't add required column {table.name}.{column.name} without a plain default")
                     ddl += f" NOT NULL DEFAULT {_sql_literal(default)}"
                 conn.execute(text(ddl))
+                added.add(f"{table.name}.{column.name}")
                 log.info("added column %s.%s", table.name, column.name)
             for index in table.indexes:
                 conn.execute(text(
@@ -41,6 +43,13 @@ def upgrade(engine: Engine) -> None:
                 ))  # fmt: skip
         # The Canvas tab is gone: its chats carry on as plain Tutor sessions, each opening its canvas from there.
         conn.execute(text("UPDATE conversations SET mode = 'ask' WHERE mode = 'canvas'"))
+        # A save without a base was marked in its scene before canvases.blind_at kept it through the saves after it.
+        # Once, as the column comes in, since it reads every drawing; one that isn't JSON is passed over, not fatal.
+        if "canvases.blind_at" in added:
+            conn.execute(text(
+                "UPDATE canvases SET blind_at = revision "
+                "WHERE CASE WHEN json_valid(scene) THEN json_extract(scene, '$.blind') END"
+            ))  # fmt: skip
 
 
 def _sql_literal(value: object) -> str:

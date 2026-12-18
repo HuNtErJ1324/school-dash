@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 
 import type { Item, OverlayPatch } from "../api";
-import { BriefDialog } from "../agent/BriefDialog";
 import { useOverlay } from "../hooks";
+import { BriefDialog } from "../pages";
+import { Retry, WhenLoaded } from "../preloadable";
 import { BookIcon, ChatIcon, CheckIcon, DotsIcon, HideIcon, NoteIcon, OpenIcon, PinIcon, SplitIcon } from "../ui/icons";
 import { Popover } from "../ui/Popover";
 import { DEADLINE_KINDS, DONE } from "../widgets/parts";
@@ -80,7 +81,11 @@ export function ItemMenu({ item }: { item: Item }) {
         className="icon-button"
         aria-label={`Options for ${item.title}`}
         aria-expanded={open}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => {
+          if (open) return close();
+          void BriefDialog.preload(); // the menu's first choice: its code (pages.ts) comes while you choose
+          setOpen(true);
+        }}
       >
         <DotsIcon />
       </button>
@@ -128,12 +133,16 @@ export function ItemMenu({ item }: { item: Item }) {
         </Popover>
       )}
       {briefing && (
-        <BriefDialog
-          itemId={item.id}
-          title={item.course ? `${item.course.code}: ${item.title}` : item.title}
-          withBrief={isWork}
-          onClose={() => setBriefing(false)}
-        />
+        <Retry retry={BriefDialog.preload} what={isWork ? "brief" : "chat"}>
+          <WhenLoaded code={BriefDialog}>
+            <BriefDialog
+              itemId={item.id}
+              title={item.course ? `${item.course.code}: ${item.title}` : item.title}
+              withBrief={isWork}
+              onClose={() => setBriefing(false)}
+            />
+          </WhenLoaded>
+        </Retry>
       )}
     </>
   );

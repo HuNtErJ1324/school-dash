@@ -1,4 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import {
@@ -11,9 +18,14 @@ import {
   type TodayPlan,
   type UploadKind,
 } from "../api";
+import { whenIdle } from "../canvas/load";
 
 const POLL_MS = 2_500; // while the agent is working on something you're looking at
 const REFRESH_MS = 60_000;
+// A session changes when you send to it or its answer lands, and both update the cache here, so a copy stays good
+// for a while, and fetching ahead doesn't ask again. Another device's sends show up through the sessions list
+// (conversationsQuery), and as a session is shown (useConversation's `recheck`).
+const SESSION_FRESH_MS = 5 * REFRESH_MS;
 
 /** The always-mounted header refreshes status for all consumers, including every library row. */
 export function useAgent({ poll = false } = {}) {
@@ -103,27 +115,96 @@ export function useWriteBrief(itemId: number) {
   });
 }
 
+/** The sessions, newest first and without their messages: the sidebar's list, and each session's first look. */
+export const conversationsQuery = queryOptions({
+  queryKey: ["conversations"],
+  queryFn: async ({ client }) => {
+    const list = await api.conversations();
+    // A session sent to since its copy here was fetched (from another device, say) is out of date: refetch it now if
+    // it's on screen, and when it's next shown otherwise.
+    for (const c of list) {
+      const copy = client.getQueryData<Conversation>(["conversation", c.id]);
+      if (copy && Date.parse(copy.updated_at) < Date.parse(c.updated_at)) {
+        void client.invalidateQueries({ queryKey: ["conversation", c.id], exact: true });
+      }
+    }
+    return list;
+  },
+  staleTime: REFRESH_MS,
+  refetchInterval: 5 * REFRESH_MS,
+  // Coming back to the tab asks again even within the minute: it's how a send from your phone shows here. The list
+  // is small, and only a session it says changed is fetched again.
+  refetchOnWindowFocus: "always",
+});
+
 export function useConversations() {
-  return useQuery({ queryKey: ["conversations"], queryFn: api.conversations, refetchInterval: 5 * REFRESH_MS });
+  return useQuery(conversationsQuery);
 }
 
 const answering = (c: Conversation | undefined) => c?.messages.at(-1)?.status === "running";
 
-export function useConversation(id: number | null) {
-  const client = useQueryClient();
-  const query = useQuery({
+/**
+ * A session with its messages, for useConversation and for fetching ahead of a visit (prefetchQuery). While its
+ * answer runs it polls, and is always stale, so a revisit or a prefetch gets the latest; otherwise it stays fresh
+ * a while. When an answer lands, the concept map is refetched once for the ideas the tutor saved with it, however
+ * many views of the session are open.
+ */
+export const conversationQuery = (id: number | null) =>
+  queryOptions({
     queryKey: ["conversation", id],
-    queryFn: () => api.conversation(id!),
-    enabled: id !== null,
+    queryFn:
+      id === null
+        ? skipToken
+        : async ({ client }) => {
+            const before = client.getQueryData<Conversation>(["conversation", id]);
+            const after = await api.conversation(id);
+            if (answering(before) && !answering(after)) void client.invalidateQueries({ queryKey: ["concepts"] });
+            return after;
+          },
+    staleTime: (q) => (answering(q.state.data) ? 0 : SESSION_FRESH_MS),
     refetchInterval: (q) => (answering(q.state.data) ? POLL_MS : false),
   });
-  const last = query.data?.messages.at(-1);
+
+/**
+ * A session. Until it's first fetched, its entry in the sessions list stands in (isPlaceholderData), so the title,
+ * course and mode show at once; that entry has no messages, so it can't tell whether an answer is running.
+ *
+ * `recheck`, for the view that shows it: each time it's shown (opened, or a kept one shown again), the server is
+ * asked whether it changed, as a send from another device would have, however fresh the copy here. Only once the
+ * copy has been painted and the page is idle (within a second), so neither the asking nor its answer (a 304 when
+ * nothing did, by its ETag) holds up the switch, or the frames just after it on a slow phone. Not when it was
+ * fetched just before it showed or since: a stale copy (an answer running) is fetched again as it shows, and the
+ * sessions list fetches those ahead too.
+ */
+export function useConversation(id: number | null, { recheck = false } = {}) {
+  const client = useQueryClient();
+  const query = useQuery({
+    ...conversationQuery(id),
+    placeholderData: () => client.getQueryData(conversationsQuery.queryKey)?.find((c) => c.id === id),
+  });
   useEffect(() => {
-    if (last?.role === "assistant" && last.status === "ready") {
-      void client.invalidateQueries({ queryKey: ["concepts"] });
-    }
-  }, [client, last?.id, last?.role, last?.status]);
+    if (!recheck || id === null) return;
+    const since = Date.now() - POLL_MS;
+    let idle = () => {};
+    const frame = requestAnimationFrame(() => (idle = whenIdle(() => recheckConversation(client, id, since), 1_000)));
+    return () => {
+      cancelAnimationFrame(frame);
+      idle();
+    };
+  }, [client, id, recheck]);
   return query;
+}
+
+/**
+ * Asks the server again for a session on screen, however fresh its copy: not when it's being fetched already, or
+ * hasn't been yet (that fetch is on its way), or was asked for at `since` or after (a time, as Date.now() gives).
+ */
+export function recheckConversation(client: QueryClient, id: number, since = Infinity) {
+  const { queryKey } = conversationQuery(id);
+  const state = client.getQueryState(queryKey);
+  if (state?.data === undefined || state.fetchStatus !== "idle") return;
+  if (Math.max(state.dataUpdatedAt, state.errorUpdatedAt) >= since) return;
+  void client.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: false });
 }
 
 interface AskBody {
@@ -148,8 +229,15 @@ export function useAsk() {
 }
 
 /** The concept map: every idea the tutor has saved, each course's together. */
+export const conceptsQuery = queryOptions({
+  queryKey: ["concepts"],
+  queryFn: () => api.concepts(),
+  staleTime: REFRESH_MS,
+  refetchInterval: 5 * REFRESH_MS,
+});
+
 export function useConcepts() {
-  return useQuery({ queryKey: ["concepts"], queryFn: () => api.concepts(), refetchInterval: 5 * REFRESH_MS });
+  return useQuery(conceptsQuery);
 }
 
 /** Set an idea's status yourself, or take it off the map. */
@@ -174,6 +262,15 @@ export function useDeleteConversation() {
       return client.invalidateQueries({ queryKey: ["conversations"] });
     },
   });
+}
+
+/**
+ * After a delete, a session's copy goes, so a view of it kept elsewhere (the board's Ask, a session kept on the
+ * Tutor page) asks again when it's next shown and hears it's gone. Only once the view it was deleted from has let it
+ * go: on screen, it would show "Loading…" and ask for it first.
+ */
+export function forgetConversation(client: QueryClient, id: number) {
+  client.removeQueries({ queryKey: conversationQuery(id).queryKey, exact: true });
 }
 
 export function useLibrary() {

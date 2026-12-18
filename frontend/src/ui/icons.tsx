@@ -31,6 +31,7 @@ export const GripIcon = () => <Icon d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.
 export const PlusIcon = () => <Icon d="M8 3v10M3 8h10" />;
 export const OpenIcon = () => <Icon d="M9.5 2.5h4v4M13.5 2.5L7 9M11.5 9.5v3a1 1 0 01-1 1h-7a1 1 0 01-1-1v-7a1 1 0 011-1h3" />;
 export const SplitIcon = () => <Icon d="M8 2.5v4M8 6.5L4 10v3.5M8 6.5l4 3.5v3.5" />;
+export const RouteIcon = () => <Icon d="M3 13h5.5a2.25 2.25 0 000-4.5h-1a2.25 2.25 0 010-4.5H13" />;
 export const BookIcon = () => <Icon d="M2.5 3.5c2-.8 3.8-.6 5.5.6 1.7-1.2 3.5-1.4 5.5-.6v9c-2-.8-3.8-.6-5.5.6-1.7-1.2-3.5-1.4-5.5-.6v-9zM8 4.1v9" />;
 export const ChatIcon = () => <Icon d="M2.5 4a1.5 1.5 0 011.5-1.5h8A1.5 1.5 0 0113.5 4v5.5A1.5 1.5 0 0112 11H7l-3 2.5V11a1.5 1.5 0 01-1.5-1.5V4z" />;
 export const UploadIcon = () => <Icon d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10.5v2a1 1 0 001 1h9a1 1 0 001-1v-2" />;
@@ -40,3 +41,5 @@ export const CameraIcon = () => <Icon d="M2.5 5.5a1 1 0 011-1h2l1-1.5h3l1 1.5h2a
 export const CanvasIcon = () => (
   <Icon d="M2.5 3a.5.5 0 01.5-.5h10a.5.5 0 01.5.5v7.5a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V3zM5.5 13.5L8 11l2.5 2.5M5 8.5c1-2.5 2-2.5 2.5-1s1.5 1.5 3.5-2" />
 );
+export const ArrowDownIcon = () => <Icon d="M8 2.5v11M3.5 9l4.5 4.5L12.5 9" />;
+export const ArrowUpIcon = () => <Icon d="M8 13.5v-11M3.5 7L8 2.5 12.5 7" />;

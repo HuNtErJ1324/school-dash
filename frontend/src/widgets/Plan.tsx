@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 
 import type { Course, Plan, PlanTask } from "../api";
-import { BriefDialog } from "../agent/BriefDialog";
 import { useAgent, useMakePlan, useTaskDone, useTodayPlan } from "../agent/hooks";
-import { duration, Resources } from "../agent/Markdown";
+import { duration, Resources } from "../agent/Resources";
 import { courseStyle } from "../courses";
 import { useCourses, useTimezone } from "../hooks";
+import { BriefDialog } from "../pages";
+import { Retry, WhenLoaded } from "../preloadable";
 import { useQuarter } from "../quarter";
 import { clock } from "../time";
 import { QuickCheck, ReviewQueue } from "../tutor/Review";
@@ -125,7 +126,12 @@ function TaskRow({ plan, index, task, course, showSteps }: {
           {task.course && <span className="course-code">{task.course}</span>}
           {task.when && <span>{task.when}</span>}
           {task.item_id !== null && (
-            <button type="button" className="text-button task-brief" onClick={() => setBrief(true)}>
+            <button
+              type="button"
+              className="text-button task-brief"
+              onClick={() => setBrief(true)}
+              {...briefAhead}
+            >
               Brief
             </button>
           )}
@@ -149,11 +155,23 @@ function TaskRow({ plan, index, task, course, showSteps }: {
       </div>
       {task.minutes !== null && <span className="task-minutes">{duration(task.minutes)}</span>}
       {brief && task.item_id !== null && (
-        <BriefDialog itemId={task.item_id} title={task.course ? `${task.course}: ${task.title}` : task.title} onClose={() => setBrief(false)} />
+        <Retry retry={BriefDialog.preload} what="brief">
+          <WhenLoaded code={BriefDialog}>
+            <BriefDialog
+              itemId={task.item_id}
+              title={task.course ? `${task.course}: ${task.title}` : task.title}
+              onClose={() => setBrief(false)}
+            />
+          </WhenLoaded>
+        </Retry>
       )}
     </li>
   );
 }
+
+// The brief's code is a chunk of its own (pages.ts), fetched as you point at, focus or press its button.
+const warmBrief = () => void BriefDialog.preload();
+const briefAhead = { onPointerEnter: warmBrief, onFocus: warmBrief, onPointerDown: warmBrief };
 
 /** Ask for a new plan, optionally saying what's different ("only two hours today"). */
 function Replan({ hasPlan }: { hasPlan: boolean }) {

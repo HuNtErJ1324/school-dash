@@ -1,7 +1,7 @@
 import "katex/dist/katex.min.css";
 
 import katex from "katex";
-import { useDeferredValue, useMemo } from "react";
+import { memo, useDeferredValue, useMemo } from "react";
 
 /**
  * Your own words with their math drawn: $inline$ or \(inline\), and $$display$$ or \[display\], as the tutor
@@ -43,46 +43,68 @@ export function splitMath(text: string): MathPiece[] {
 
 export const hasMath = (pieces: MathPiece[]) => pieces.some((p) => p.kind === "math");
 
-// The live preview draws the same formulas on every keystroke: keep the recent ones.
-const drawn = new Map<string, string | null>();
+/**
+ * A formula as KaTeX draws it: the class of its outer span ("katex", "katex-display", or none for anything else,
+ * which then keeps its own span inside `html`), what goes in that span, and how many characters it draws, its
+ * MathML copy for screen readers aside.
+ */
+export interface DrawnMath {
+  className: string | undefined;
+  html: string;
+  chars: number;
+}
 
-function draw(tex: string, display: boolean): string | null {
+// Chats, previews and the markdown's punctuation rule (Markdown.tsx) draw the same formulas over and over: keep
+// enough for a long session's worth, the least recently used going first.
+const drawings = new Map<string, DrawnMath | null>();
+const KEPT = 1500;
+const OUTER = /^<span class="(katex|katex-display)">([\s\S]*)<\/span>$/;
+
+export function drawMath(tex: string, display: boolean): DrawnMath | null {
   const key = `${display ? "D" : "I"}${tex}`;
-  let html = drawn.get(key);
-  if (html === undefined) {
+  let math = drawings.get(key);
+  if (math !== undefined) {
+    drawings.delete(key);
+  } else {
     try {
       // A mistake shows as the source in red rather than throwing; trust stays off, so no links or HTML.
-      html = katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: false });
+      const html = katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: false });
+      const outer = OUTER.exec(html);
+      const drawn = html.slice(html.indexOf('class="katex-html"')).replace(/^[^>]*>/, "");
+      const chars = drawn.replace(/<[^>]*>/g, "").replace(/&(?:#x?[\da-f]+|\w+);/gi, "&").length;
+      math = outer ? { className: outer[1], html: outer[2], chars } : { className: undefined, html, chars };
     } catch {
-      html = null;
+      math = null;
     }
-    if (drawn.size >= 400) drawn.clear();
-    drawn.set(key, html);
+    if (drawings.size >= KEPT) drawings.delete(drawings.keys().next().value!);
   }
-  return html;
+  drawings.set(key, math);
+  return math;
+}
+
+/**
+ * One formula. KaTeX's HTML goes in as is, which is what makes long chats of math quick to show: it's only ever
+ * KaTeX's own markup, with trust off. The outer span is React's, so the page gets exactly KaTeX's elements.
+ */
+export function Tex({ tex, display }: { tex: string; display: boolean }) {
+  const math = drawMath(tex, display);
+  if (math === null) return <code>{tex}</code>;
+  return <span className={math.className} dangerouslySetInnerHTML={{ __html: math.html }} />;
 }
 
 function Pieces({ pieces }: { pieces: MathPiece[] }) {
   return (
     <span className="math-text">
-      {pieces.map((p, i) => {
-        if (p.kind === "text") return p.text;
-        const html = draw(p.tex, p.display);
-        return html === null ? (
-          <code key={i}>{p.tex}</code>
-        ) : (
-          <span key={i} dangerouslySetInnerHTML={{ __html: html }} />
-        );
-      })}
+      {pieces.map((p, i) => (p.kind === "text" ? p.text : <Tex key={i} tex={p.tex} display={p.display} />))}
     </span>
   );
 }
 
 /** Text you wrote, with its math drawn. Put it where line breaks are kept (white-space: pre-wrap). */
-export function MathText({ text }: { text: string }) {
+export const MathText = memo(function MathText({ text }: { text: string }) {
   const pieces = useMemo(() => splitMath(text), [text]);
   return <Pieces pieces={pieces} />;
-}
+});
 
 /**
  * What a box's text will look like, while you type it: shown only once there's math in it. Hidden from screen

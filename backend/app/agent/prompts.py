@@ -263,7 +263,10 @@ def answers_text(a: Answers) -> str:
             lines.append(f"{n}. {question if len(question) <= 300 else question[:300] + '…'}")
             if c.answer.strip():
                 pick = f"({chr(ord('A') + c.choice)}) " if c.choice is not None else ""
-                lines.append(f"   Answer: {pick}{c.answer.strip()}")
+                worked = " (worked on the canvas, see the snapshot)" if c.on_canvas else ""
+                lines.append(f"   Answer: {pick}{c.answer.strip()}{worked}")
+            elif c.on_canvas:
+                lines.append("   Answer: on the canvas, see the snapshot")
             elif c.thinking.strip():
                 lines.append("   Answer: (reasoning only, check my attempt)")
             else:
@@ -302,12 +305,20 @@ def chat_prompt(
     return f"[Tutoring session: {label}{context}]\n{instruction}{_focus(focus)}\n\n{text}"
 
 
+# Where the student is when a message carries the session's canvas (api_canvas.py CanvasAsk.where). From the chat
+# they won't see the canvas until they open it, so the help goes in the chat.
+CANVAS_OPEN = "[Sent with the session's canvas open beside the chat.]"
+CANVAS_CLOSED = ("[Sent from the chat with the session's canvas closed. Reply in the chat; you may also mark their "
+                 "work on the canvas, which they'll see when they open it.]")  # fmt: skip
+
+
 def session_canvas_prompt(
     text: str, canvas: dict, item: ItemOut | None, tz: ZoneInfo, first: bool, mode: str, course: str | None = None,
     focus: Sequence[Concept] = (),
 ) -> str:  # fmt: skip
-    """A Tutor session's message sent with its canvas open beside the chat: the session's own prompt (its mode
-    still holds), then the snapshot of the canvas it carries and how big a note is in it."""
+    """A Tutor session's message sent with its canvas: the session's own prompt (its mode still holds), where the
+    student is looking (the canvas open beside the chat, or the chat with the canvas closed), then the snapshot of the
+    canvas it carries and how big a note is in it."""
     help_press = canvas.get("kind") == "help" and text == HELP_TEXT
     prompt = chat_prompt("[Canvas: Help]" if help_press else text, item, tz, first=first, mode=mode, course=course,
                          focus=focus)  # fmt: skip
@@ -316,7 +327,7 @@ def session_canvas_prompt(
         (w, h), (nw, nh) = canvas["size"], canvas["note"]
         picture = (f"[Snapshot of the canvas, {w}×{h} px; a note takes about {nw}×{nh} px of it. Look before "
                    f'replying: await attach_image("uploads/{snapshot}.jpg")]')  # fmt: skip
-    return f"{prompt}\n\n[Sent with the session's canvas open beside the chat.]\n{picture}"
+    return f"{prompt}\n\n{CANVAS_CLOSED if canvas.get('where') == 'chat' else CANVAS_OPEN}\n{picture}"
 
 
 def with_photos(prompt: str, photos: list[str]) -> str:
@@ -337,14 +348,16 @@ HISTORY_CHARS = 60_000
 
 def _tutoring_guide() -> str:
     """AGENTS.md's tutoring guidance (the scaffold/rigor dial, what help to give, how to write math), without what
-    only the workspace can do: write notes, look at photos, draw diagrams or on the canvas."""
+    only the workspace can do: write notes, look at photos or a card worked on the canvas, draw diagrams or on the
+    canvas."""
     from .runner import AGENTS_MD
 
     start, end = AGENTS_MD.index("### The dial: scaffold or push for rigor"), AGENTS_MD.index("### The shared canvas")
     keep, skipping = [], False
     for line in AGENTS_MD[start:end].splitlines():
         if line.startswith("- "):
-            skipping = line.startswith(("- Afterwards, note in `notes/", "- Photos:", "- Diagrams:"))
+            skipping = line.startswith(("- Afterwards, note in `notes/", "- Photos:", "- Diagrams:",
+                                        "- A card can be worked on the session's canvas"))  # fmt: skip
         elif not line.startswith("  "):
             skipping = False
         if not skipping:
@@ -408,7 +421,13 @@ def ampersand_instructions(
     return "\n".join(lines)
 
 
-_BLOCKS = re.compile(r"```(viz|canvas|check|roadmap)\b[^\n]*\n?(.*?)(?:```|\Z)", re.S)
+# A card's or roadmap's block ends at a fence on a line of its own, or right after its JSON: not at a code block in a
+# card's question, whose fences are inside a JSON string, after "\n".
+_BLOCKS = re.compile(
+    r"```(viz|canvas)\b[^\n]*\n?(.*?)(?:```|\Z)"
+    r"|```(check|roadmap)\b[^\n]*\n?(.*?)(?:\n[ \t]*```|(?<=\})```|\Z)",
+    re.S,
+)
 
 
 def _block(kind: str, body: str) -> str:
@@ -439,10 +458,15 @@ def transcript(messages: Sequence[Message], limit: int = HISTORY_CHARS) -> str:
         if m.status != "ready" or not m.text.strip():
             continue
         if m.role == "user":
-            extra = " [from the canvas]" if m.canvas else f" [with {len(m.photos)} photo(s)]" if m.photos else ""
+            if m.canvas and m.canvas.get("where") != "chat":
+                extra = " [from the canvas]"
+            elif m.canvas and m.canvas.get("snapshot"):
+                extra = " [with a snapshot of the canvas]"  # sent from the chat, the canvas closed
+            else:
+                extra = f" [with {len(m.photos)} photo(s)]" if m.photos else ""
             lines.append(f"Student{extra}: {m.text.strip()}")
         else:
-            text = _BLOCKS.sub(lambda b: _block(b[1], b[2]), m.text)
+            text = _BLOCKS.sub(lambda b: _block(b[1], b[2]) if b[1] else _block(b[3], b[4]), m.text)
             lines.append(f"Tutor ({label(m.model)}): {text.strip()}")
     text = "\n\n".join(lines)
     return text if len(text) <= limit else "[… earlier messages left out]\n\n" + text[-limit:]

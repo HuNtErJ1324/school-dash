@@ -26,9 +26,15 @@ const MAX_SCALE = 2;
 /** A tutor's note, in canvas units. Its height grows with the text; this is a typical two lines. */
 export const NOTE = { width: 260, height: 90 };
 
-/** A picture of everything on the canvas, on white, and where it sits. Null when the canvas is empty. */
-export async function snapshot(api: ExcalidrawImperativeAPI): Promise<{ blob: Blob; frame: Frame; width: number; height: number } | null> {
-  const elements = api.getSceneElements();
+/**
+ * A picture of what's drawn on the canvas, on white, and where it sits: fitted to the drawing, leaving out the
+ * areas' unseen frames (an empty one would only add blank room, and shrink the rest). Null when there's nothing
+ * to show.
+ */
+export async function snapshot(
+  api: ExcalidrawImperativeAPI,
+): Promise<{ blob: Blob; frame: Frame; width: number; height: number } | null> {
+  const elements = api.getSceneElements().filter((e) => e.customData?.area === undefined);
   if (!elements.length) return null;
   const [minX, minY, maxX, maxY] = getCommonBounds(elements);
   const w = maxX - minX + 2 * PADDING;
@@ -240,6 +246,293 @@ function sketch(source: string): { dataURL: string; width: number; height: numbe
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
   return { dataURL: `data:image/svg+xml;base64,${btoa(binary)}`, width, height };
+}
+
+/** A question card's own area of the canvas, in canvas units: a page for its work. */
+export interface Area {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  made?: number; // when it was made (or the work it was made around began): where areas overlap, it says whose
+  claimed?: boolean; // made around work drawn for the card: it goes again if that work does
+}
+
+const PAGE_SIZE = { width: 560, height: 720 }; // a portrait page: work runs down it
+const AREA_GAP = 120; // between a new area and what's already there
+export const HEADROOM = 40; // a little above the area is still the area's: where its first line may start
+const RUN_ON = 240; // writing that runs on below the area is still the area's
+const SIDE = 120; // and so is a stroke that reaches this close past its sides
+const RUN = 80; // and the next stroke along a line of writing that ran past them, this close to the last
+const AROUND = 40; // room left above and beside work that an area is made around
+const TAP = 8; // a mark smaller than this each way is a tap or a slip of the pen, not work
+
+/** Where a new area goes: beside everything already on the canvas, or where you're looking when it's empty. */
+export function placeArea(
+  elements: readonly ExcalidrawElement[],
+  view: readonly [number, number, number, number],
+): Area {
+  const shown = elements.filter((e) => !e.isDeleted);
+  const made = Date.now();
+  if (!shown.length) return { x: view[0] + 60, y: view[1] + 60 + HEADROOM, ...PAGE_SIZE, made };
+  const [, minY, maxX] = getCommonBounds(shown);
+  return { x: maxX + AREA_GAP, y: minY + HEADROOM, ...PAGE_SIZE, made };
+}
+
+/**
+ * What marks an area: a frame that draws nothing, locked so that drawing in it can't move or select it (nor an
+ * arrow catch on it), and tagged with the area's key so it never counts as your work (link.ts isStudentWork). It's
+ * unseen, and left out of pictures of the canvas (snapshot); it's what's brought into view for the card.
+ */
+export function areaMarkers(key: string, area: Area): ExcalidrawElement[] {
+  const parts = convertToExcalidrawElements([
+    {
+      type: "rectangle",
+      x: area.x,
+      y: area.y,
+      width: area.width,
+      height: area.height,
+      strokeColor: "transparent",
+      backgroundColor: "transparent",
+      strokeWidth: 1,
+      roughness: 0,
+    },
+  ]);
+  return parts.map((e) => ({ ...e, locked: true, customData: { area: key } }));
+}
+
+/**
+ * The drawing without the marks of these areas (by key; none for undefined): deleted as Excalidraw
+ * deletes, a version up, so a merge with a copy saved elsewhere keeps them gone. Everything else as it is.
+ */
+export function withoutMarks<E extends ExcalidrawElement>(
+  elements: readonly E[],
+  keys: readonly (string | undefined)[],
+): E[] {
+  const gone = new Set(keys.filter((k) => k !== undefined));
+  return elements.map((e) => {
+    const tag = e.customData?.area;
+    if (e.isDeleted || typeof tag !== "string" || !gone.has(tag)) return e;
+    return edited(e, { isDeleted: true });
+  });
+}
+
+/**
+ * The drawing without what areas were once marked out with: a dashed frame (made to draw nothing, as frames are
+ * now) and a label ("Q2 · 2:05 PM", deleted). Edited as Excalidraw edits, a version up; everything else as it is.
+ */
+export function withoutOldMarks<E extends ExcalidrawElement>(elements: readonly E[]): E[] {
+  return elements.map((e) => {
+    if (e.isDeleted || e.customData?.area === undefined) return e;
+    if (e.type === "text") return edited(e, { isDeleted: true });
+    return e.type === "rectangle" && e.strokeColor !== "transparent" ? edited(e, { strokeColor: "transparent" }) : e;
+  });
+}
+
+/** An element changed as Excalidraw changes one: a version up, so a merge elsewhere takes it as the later edit. */
+const edited = <E extends ExcalidrawElement>(e: E, change: Partial<ExcalidrawElement>): E => {
+  const versionNonce = Math.floor(Math.random() * 2 ** 31);
+  return { ...e, ...change, version: e.version + 1, versionNonce, updated: Date.now() };
+};
+
+/**
+ * Where a card's area goes when its work was started before it had one (drawn while the card was pinned over the
+ * canvas): around that work, from just above and to the left of it, a page or more. It dates from that work.
+ */
+export function areaAround(work: readonly ExcalidrawElement[]): Area {
+  const [x1, y1, x2, y2] = getCommonBounds(work);
+  return {
+    x: x1 - AROUND,
+    y: y1 - AROUND,
+    width: Math.max(PAGE_SIZE.width, x2 - x1 + 2 * AROUND),
+    height: Math.max(PAGE_SIZE.height, y2 - y1 + 2 * AROUND),
+    made: Math.min(...work.map((e) => e.updated)),
+  };
+}
+
+type Box = readonly [number, number, number, number];
+// Each element's bounds as of its version: a stroke being drawn changes in place, a version up each time.
+const boxes = new WeakMap<ExcalidrawElement, { version: number; box: Box }>();
+const boxOf = (e: ExcalidrawElement): Box => {
+  const kept = boxes.get(e);
+  if (kept?.version === e.version) return kept.box;
+  const box = getCommonBounds([e]) as Box;
+  boxes.set(e, { version: e.version, box });
+  return box;
+};
+
+/** Whether an element's middle is in an area, or just below it, where writing runs on. */
+const middleIn = ([x1, y1, x2, y2]: Box, area: Area) => {
+  const x = (x1 + x2) / 2;
+  const y = (y1 + y2) / 2;
+  return x >= area.x && x <= area.x + area.width && y >= area.y - HEADROOM && y <= area.y + area.height + RUN_ON;
+};
+
+/** How far an element's middle is from an area, the room above and run-on below included: 0 when it's in it. */
+const away = ([x1, y1, x2, y2]: Box, area: Area) => {
+  const x = (x1 + x2) / 2;
+  const y = (y1 + y2) / 2;
+  const dx = Math.max(area.x - x, 0, x - area.x - area.width);
+  const dy = Math.max(area.y - HEADROOM - y, 0, y - area.y - area.height - RUN_ON);
+  return Math.hypot(dx, dy);
+};
+
+/** Whether an element is in an area itself (its middle is), not only beside it: work that's plainly for that card. */
+export const inArea = (e: ExcalidrawElement, area: Area): boolean => middleIn(boxOf(e), area);
+
+/**
+ * A tap or a slip of the pen rather than work: a dot, or a mark under TAP each way, or writing with nothing in it.
+ * A tap on the drawing (to fold the card on a phone, say) leaves a dot, which shouldn't make anything an answer.
+ */
+export function trivial(e: ExcalidrawElement): boolean {
+  if (e.type === "freedraw" && e.points.length < 3) return true;
+  if (e.type === "text") return !e.text.trim();
+  if (e.type === "image") return false;
+  // Its own size, a line's or a stroke's from its points: cheap enough to ask of every element as you draw.
+  return Math.abs(e.width) < TAP && Math.abs(e.height) < TAP;
+}
+
+/** Whether an element is the student's: not the tutor's, nor an area's mark. */
+const ofStudent = (e: ExcalidrawElement) => e.customData?.tutor === undefined && e.customData?.area === undefined;
+
+/** Whether an element reaches within SIDE of an area's sides, level with it (the room above and run-on included). */
+const nearTo = ([x1, y1, x2, y2]: Box, area: Area) =>
+  x2 >= area.x - SIDE &&
+  x1 <= area.x + area.width + SIDE &&
+  y2 >= area.y - HEADROOM &&
+  y1 <= area.y + area.height + RUN_ON;
+
+/**
+ * What a card's area shows (`key`, `area`): its own frame, and what's in it, the tutor's and yours. Yours
+ * counts a little past its sides too, where a line of working runs on: a stroke that reaches within SIDE of them,
+ * and along the same line, each next stroke close to the last. Not what's in another area (`areas`, by key): the
+ * one beside it, or an earlier question's. What's in no area is one area's at most, so a stroke in the gap between
+ * two is never both's: the area of the card shown as it was drawn (`drawnFor`, element id to area key), when known
+ * and as near as any or its work runs on to it; else of the areas it's near, the nearest with work of yours in it,
+ * or else the nearest. Where two areas overlap
+ * (one made around work begun beside an earlier one), what's in both is the latest one's that was there when it was
+ * drawn: an earlier question's work and the tutor's notes on it stay out of the newer one's picture. Deleted
+ * elements are never in it.
+ */
+export function inAreaOf(
+  elements: readonly ExcalidrawElement[],
+  key: string,
+  area: Area,
+  areas: Record<string, Area> = {},
+  drawnFor?: ReadonlyMap<string, string>,
+): ExcalidrawElement[] {
+  const others = Object.entries(areas).filter(([k]) => k !== key);
+  const all: [string, Area][] = [[key, area], ...others];
+  const made = (a: Area) => a.made ?? 0;
+  const mine = (e: ExcalidrawElement, box: Box) => {
+    const also = others.flatMap(([, a]) => (middleIn(box, a) ? [a] : []));
+    if (!also.length) return true;
+    const then = also.filter((a) => made(a) <= e.updated);
+    // The latest area there as it was drawn; drawn before any of them, the first.
+    return made(area) <= e.updated
+      ? then.every((a) => made(a) <= made(area))
+      : !then.length && also.every((a) => made(a) >= made(area));
+  };
+  // Whether an area has work of yours in it, found the first time it's asked.
+  const worked = new Map<string, boolean>();
+  const hasWork = ([k, a]: [string, Area]) => {
+    let w = worked.get(k);
+    if (w === undefined) {
+      w = elements.some((e) => !e.isDeleted && ofStudent(e) && !trivial(e) && middleIn(boxOf(e), a));
+      worked.set(k, w);
+    }
+    return w;
+  };
+  // Whether a stroke in no area is this one's rather than another's (an even tie goes by key).
+  // The strokes drawn for an area's card, in no area, that run on from its work, line by line (found once).
+  const runs = new Map<string, Set<string>>();
+  const runOf = (k: string, a: Area) => {
+    let run = runs.get(k);
+    if (run) return run;
+    const lines: Box[] = [];
+    const loose: [string, Box][] = [];
+    for (const e of elements) {
+      if (e.isDeleted || !ofStudent(e)) continue;
+      const box = boxOf(e);
+      if (middleIn(box, a)) lines.push(box);
+      else if (drawnFor?.get(e.id) === k && !all.some(([, b]) => middleIn(box, b))) loose.push([e.id, box]);
+    }
+    run = new Set();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [id, [x1, y1, x2, y2]] of loose) {
+        const next = lines.some(([a1, b1, a2, b2]) => y2 >= b1 && y1 <= b2 && Math.max(x1 - a2, a1 - x2) <= RUN);
+        if (run.has(id) || !next) continue;
+        run.add(id);
+        lines.push([x1, y1, x2, y2]);
+        grew = true;
+      }
+    }
+    runs.set(k, run);
+    return run;
+  };
+  const owns = (e: ExcalidrawElement, box: Box) => {
+    const close = all.filter(([, a]) => nearTo(box, a));
+    // The card shown as it was drawn, if its area is as near as any it's near, or its work runs on to it: in another
+    // card's margin, nearer that one, it's that one's working, though another card was shown.
+    const owner = drawnFor?.get(e.id);
+    const drawnIn = owner === undefined ? undefined : all.find(([k]) => k === owner)?.[1];
+    if (drawnIn && (close.every(([, a]) => away(box, drawnIn) <= away(box, a)) || runOf(owner!, drawnIn).has(e.id))) {
+      return owner === key;
+    }
+    // Between areas it's near: the one with work in it, if only one has. Near none (a line run on past one), the
+    // nearest of them all.
+    const withWork = close.length > 1 ? close.filter(hasWork) : [];
+    let best: [string, number] | null = null;
+    for (const [k, a] of withWork.length ? withWork : close.length ? close : all) {
+      const d = away(box, a);
+      if (!best || d < best[1] || (d === best[1] && k < best[0])) best = [k, d];
+    }
+    return best?.[0] === key;
+  };
+  const top = area.y - HEADROOM;
+  const bottom = area.y + area.height + RUN_ON;
+  const near = (box: Box) => nearTo(box, area);
+  const shown: ExcalidrawElement[] = [];
+  const lines: Box[] = []; // your strokes in it, which a line of writing runs on from
+  let beside: ExcalidrawElement[] = []; // your strokes level with it, farther out
+  for (const e of elements) {
+    if (e.isDeleted) continue;
+    const tag = e.customData?.area;
+    if (tag !== undefined) {
+      if (tag === key) shown.push(e);
+      continue;
+    }
+    const box = boxOf(e);
+    const yours = e.customData?.tutor === undefined;
+    if (middleIn(box, area)) {
+      if (!mine(e, box)) continue;
+      shown.push(e);
+    } else if (others.some(([, a]) => middleIn(box, a))) continue;
+    else if (near(box)) {
+      if (!owns(e, box)) continue;
+      shown.push(e);
+    } else {
+      if (yours && box[3] >= top && box[1] <= bottom && owns(e, box)) beside.push(e);
+      continue;
+    }
+    if (yours) lines.push(box);
+  }
+  // Runs on, stroke by stroke: each one close beside one already in, and level with it (never another area's, left
+  // out above).
+  for (let grew = true; grew && beside.length; ) {
+    grew = false;
+    beside = beside.filter((e) => {
+      const [x1, y1, x2, y2] = boxOf(e);
+      const next = lines.some(([a1, b1, a2, b2]) => y2 >= b1 && y1 <= b2 && Math.max(x1 - a2, a1 - x2) <= RUN);
+      if (!next) return true;
+      shown.push(e);
+      lines.push(boxOf(e));
+      grew = true;
+      return false;
+    });
+  }
+  return shown;
 }
 
 function arrow(sx: number, sy: number, tx: number, ty: number): ExcalidrawElementSkeleton {

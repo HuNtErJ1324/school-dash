@@ -261,7 +261,10 @@ export interface Message {
 
 export interface CanvasMessage {
   kind: CanvasAskKind;
+  where?: "canvas" | "chat"; // sent with the canvas open beside the chat, or from the chat with it closed
   snapshot?: string; // the upload id of the canvas picture sent with it
+  size?: [number, number]; // the picture's width and height
+  note?: [number, number]; // how much of the picture a tutor's note takes
 }
 
 export type CanvasAskKind = "help" | "chat";
@@ -283,6 +286,7 @@ export interface CardAnswer {
   answer: string; // the picked choice's text, or what they wrote; "" skipped it
   thinking: string;
   confidence: number | null; // 0-100: their chance of being right, as they judge it
+  on_canvas?: boolean; // worked on the session's canvas: the message carries its snapshot
 }
 
 /** A reply to the cards (and roadmap) in one of the tutor's messages (backend/app/agent/schemas.py Answers). */
@@ -395,6 +399,10 @@ export interface CanvasData {
   conversation_id: number | null;
   created_at: string;
   updated_at: string;
+  revision: number; // one up with every save: a save goes only over the revision it was based on (saveCanvasScene)
+  // The last revision saved by a page from before revisions, over whatever was there (api_canvas.save_scene): what
+  // it lacks may be strokes it never saw, not ones erased.
+  blind_at: number | null;
   scene: { elements?: unknown[]; appState?: Record<string, unknown> };
   state: Record<string, unknown>; // the page's own bookkeeping (canvas/CanvasBoard.tsx)
   files: { id: string; mime_type: string }[]; // canvasFileUrl(canvas id, file id)
@@ -424,19 +432,53 @@ export class HttpError extends Error {
   }
 }
 
+/** A save of the drawing that found it saved elsewhere since its base: nothing was written. */
+export class SaveConflict extends HttpError {
+  constructor(
+    message: string,
+    readonly revision: number, // the revision the drawing is at now
+  ) {
+    super(message, 409);
+  }
+}
+
+// The most a request kept alive past the page's end may carry (keepalive's limit, for all of them together).
+const KEEPALIVE_BYTES = 64 * 1024;
+
 async function request<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   { params, body }: { params?: URLSearchParams; body?: unknown } = {},
 ): Promise<T> {
   const raw = body instanceof FormData || body instanceof Blob; // sent as is, with its own type
-  const res = await fetch(params?.size ? `${path}?${params}` : path, {
+  const url = params?.size ? `${path}?${params}` : path;
+  const init = {
     method,
     headers: body === undefined || raw ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-  });
+  };
+  const asked = method === "GET" ? early(url) : undefined;
+  const res = await (asked ? asked.catch(() => fetch(url, init)) : fetch(url, init));
   if (!res.ok) throw new HttpError(await problem(res, `${method} ${path} failed with HTTP ${res.status}`), res.status);
   return (res.status === 204 ? undefined : res.json()) as Promise<T>;
+}
+
+// How long after the page started an early answer may stand in for a request: later, it's older than what one
+// made now should get.
+const EARLY_MS = 10_000;
+
+/**
+ * The answer to a GET the page asked for before the app's code had come (index.html, from vite.config.ts's
+ * earlyFetch): taken by the first request for the same address, so the app doesn't ask again. Asked the same way
+ * (a plain fetch, which revalidates with the server's ETag), so it's the answer this request would get.
+ */
+function early(url: string): Promise<Response> | undefined {
+  const asked = (globalThis as { __early?: Map<string, Promise<Response>> }).__early;
+  if (!asked?.size) return undefined;
+  if (performance.now() > EARLY_MS) return void asked.clear();
+  const res = asked.get(url);
+  asked.delete(url);
+  return res;
 }
 
 /** The server's own explanation, when it gave one ({"detail": "..."}). */
@@ -520,11 +562,55 @@ export const api = {
 
   /** A Tutor session's canvas, made the first time. */
   sessionCanvas: (conversationId: number) => request<CanvasData>("POST", `/api/conversations/${conversationId}/canvas`),
-  saveCanvasScene: (id: number, body: { elements: unknown[]; appState: Record<string, unknown>; state: Record<string, unknown> }) =>
-    request<void>("PUT", `/api/canvases/${id}/scene`, { body }),
+  /** A Tutor session's canvas as saved, without making one (404 when it has none). */
+  canvas: (conversationId: number) => request<CanvasData>("GET", `/api/conversations/${conversationId}/canvas`),
+  /** A canvas as saved, by its own id: what a save that found it saved elsewhere brings in to merge. */
+  canvasById: (id: number) => request<CanvasData>("GET", `/api/canvases/${id}`),
+  /** Only the drawing's revision: whether a canvas kept mounted is still current, in a few bytes. */
+  canvasRevision: async (id: number): Promise<number> =>
+    (await request<{ revision: number }>("GET", `/api/canvases/${id}/revision`)).revision,
+  /**
+   * Save the drawing over revision `base`, the one the page loaded or last saved. Resolves to the new revision (none
+   * without a base), or rejects with SaveConflict when it was saved elsewhere since. Gzipped where the browser can:
+   * a scene is mostly numbers and goes up at about a third of the size. Not as the page goes away (`zip` false),
+   * when there's no time to wait for the compression: then it goes as a string, since a Blob body is mostly cut off
+   * as the page unloads, and kept alive past the page's end when it's small enough to be.
+   */
+  saveCanvasScene: async (
+    id: number,
+    body: { elements: unknown[]; appState: Record<string, unknown>; state: Record<string, unknown> },
+    { zip = true, base }: { zip?: boolean; base?: number } = {},
+  ): Promise<number | undefined> => {
+    const path = `/api/canvases/${id}/scene${base === undefined ? "" : `?base=${base}`}`;
+    const json = JSON.stringify(body);
+    let res: Response;
+    if (!zip || typeof CompressionStream !== "function") {
+      // Its size in bytes only when it could fit: a whole scene is far over, and encoding it would take a while.
+      const keepalive = json.length <= KEEPALIVE_BYTES && new TextEncoder().encode(json).length <= KEEPALIVE_BYTES;
+      const headers = { "Content-Type": "application/json" };
+      res = await fetch(path, { method: "PUT", headers, body: json, keepalive });
+    } else {
+      const zipped = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+      res = await fetch(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+        body: zipped,
+      });
+    }
+    if (res.status === 409) {
+      const answer = (await res.json().catch(() => ({}))) as { detail?: unknown; revision?: unknown };
+      const message = typeof answer.detail === "string" ? answer.detail : "The canvas was saved elsewhere since.";
+      throw new SaveConflict(message, Number(answer.revision));
+    }
+    if (!res.ok) throw new HttpError(await problem(res, `PUT ${path} failed with HTTP ${res.status}`), res.status);
+    return res.status === 204 ? undefined : ((await res.json()) as { revision: number }).revision;
+  },
   saveCanvasFile: (id: number, fileId: string, blob: Blob) => request<unknown>("PUT", canvasFileUrl(id, fileId), { body: blob }),
-  askCanvas: (id: number, body: { kind: CanvasAskKind; text?: string; snapshot?: CanvasSnapshot; answers?: Answers }) =>
-    request<Conversation>("POST", `/api/canvases/${id}/ask`, { body }),
+  /** Ask the tutor with the canvas's snapshot, sent from the canvas or (with it closed) from the chat. */
+  askCanvas: (
+    id: number,
+    body: { kind: CanvasAskKind; text?: string; snapshot?: CanvasSnapshot; answers?: Answers; where?: "canvas" | "chat" },
+  ) => request<Conversation>("POST", `/api/canvases/${id}/ask`, { body }),
 
   /** The concept map: every course's ideas, or one course's ("general": those outside any course). */
   concepts: (courseId?: string) =>

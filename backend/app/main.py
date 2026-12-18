@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
@@ -11,9 +12,12 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
-from starlette.responses import Response
-from starlette.types import Scope
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.responses import FileResponse, Response
+from starlette.staticfiles import NotModifiedResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .agent.client import AgentClient
 from .agent.jobs import Assistant
@@ -37,10 +41,32 @@ from .sync import run_source
 USER_AGENT = "school-dashboard/0.1 (personal, self-hosted)"
 mimetypes.add_type("font/woff2", ".woff2")  # the canvas's fonts; slim images and Windows don't know it
 
+# What the build (precompress in vite.config.ts) writes beside each text file, best first.
+ENCODINGS = (("br", ".br"), ("gzip", ".gz"))
+IMMUTABLE = "public, max-age=31536000, immutable"  # /assets/: every name there carries a hash of the content
+REVALIDATE = "no-cache"  # index.html: asked for every time, so a deploy shows at once
+# The canvas's fonts, the diagrams' libraries, the icon: their names stay the same until a package changes them.
+STABLE = "public, max-age=604800, stale-while-revalidate=2592000"
+
+
+def accepted_encodings(scope: Scope) -> set[str]:
+    """The content codings a request takes (one it gives q=0, it refuses)."""
+    accepted: set[str] = set()
+    for part in Headers(scope=scope).get("accept-encoding", "").lower().split(","):
+        name, *params = (p.strip() for p in part.split(";"))
+        q = next((p[2:] for p in params if p.startswith("q=")), "1")
+        if q.replace(".", "", 1).isdigit() and float(q) > 0:
+            accepted.add(name)
+    return accepted
+
 
 class WebApp(StaticFiles):
     """The built UI. Page addresses it has no file for (/tutor, /tutor/12) get index.html, and the
     page routes itself; missing files and API paths stay 404s.
+
+    Text files go out as the brotli or gzip copies the build made. Vite's hashed /assets/ may be cached for good,
+    the page only after asking again (a 304 when unchanged), so a load after a deploy never runs an old page whose
+    chunks are gone, and the rest for a week.
 
     /viz/ holds the libraries the agent's diagrams load. A diagram runs in a frame with no origin of its own,
     so its module scripts and fonts are cross-origin requests, which need the CORS header."""
@@ -52,10 +78,67 @@ class WebApp(StaticFiles):
         except HTTPException as e:
             if e.status_code != 404 or parts[0] == "api" or "." in parts[-1]:
                 raise
-            return await super().get_response("index.html", scope)
+            response = await super().get_response("index.html", scope)
+            parts = ["index.html"]
         if parts[0] == "viz":
             response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Cache-Control"] = (
+            IMMUTABLE if parts[0] == "assets" else REVALIDATE if parts[-1] in (".", "index.html") else STABLE
+        )
         return response
+
+    def file_response(
+        self, full_path: str | os.PathLike[str], stat_result: os.stat_result, scope: Scope, status_code: int = 200
+    ) -> Response:
+        accepted = accepted_encodings(scope)
+        response: Response | None = None
+        varies = False
+        for encoding, suffix in ENCODINGS:
+            encoded = f"{os.fspath(full_path)}{suffix}"
+            try:
+                encoded_stat = os.stat(encoded)
+            except OSError:
+                continue
+            if encoded_stat.st_mtime < stat_result.st_mtime:
+                continue  # left over from an older build: never send it for this file
+            varies = True
+            if encoding in accepted:
+                # Each copy has its own size and time, so its own ETag: a cached br copy never answers a gzip request.
+                media_type = mimetypes.guess_type(os.fspath(full_path))[0] or "application/octet-stream"
+                response = FileResponse(encoded, status_code, media_type=media_type, stat_result=encoded_stat)
+                response.headers["Content-Encoding"] = encoding
+                break
+        if response is None:
+            response = FileResponse(full_path, status_code, stat_result=stat_result)
+        if varies:
+            response.headers["Vary"] = "Accept-Encoding"
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        return response
+
+
+def sends_file(path: str) -> bool:
+    """Whether an API address answers with a file: a photo (/api/uploads/<id>), a canvas image
+    (/api/canvases/<id>/files/<id>) or a library document (/api/library/<id>/file). test_webapp.py checks it
+    against every route that returns a FileResponse, so a new one has to be added here."""
+    return path.startswith("/api/uploads/") or "/files/" in path or path.endswith("/file")
+
+
+class ApiGZip(GZipMiddleware):
+    """Gzips the API's answers, which are JSON and text: a long chat's 140 KB goes out as about 30 KB, for about
+    2 ms. Files it sends go out as they are, so a PDF keeps its length and byte ranges; the built UI comes
+    compressed from the build (WebApp). Level 6 rather than 9: nearly as small for half the CPU, which matters
+    when the board's 16 requests at once share one process."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        super().__init__(app, minimum_size=1024, compresslevel=6)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path: str = scope.get("path", "")
+        if scope["type"] == "http" and path.startswith("/api/") and not sends_file(path):
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -118,6 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine.dispose()
 
     app = FastAPI(title="School dashboard", lifespan=lifespan)
+    app.add_middleware(ApiGZip)
     app.include_router(router)
     app.include_router(agent_router)
     app.include_router(canvas_router)

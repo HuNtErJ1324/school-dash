@@ -90,9 +90,8 @@ body {
   color: var(--bg);
 }
 
+/* The whole window, however wide: the pages' grids fill out (cards add columns, the week's days widen). */
 #root {
-  max-width: 1240px;
-  margin: 0 auto;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 48px
     max(16px, env(safe-area-inset-left));
 }
@@ -508,7 +507,7 @@ a {
   flex-basis: 100%;
 }
 
-/* A session's model, in the line under its title: quiet until you open it. */
+/* A session's model, under its reply box: quiet until you open it. */
 .session-model-select {
   field-sizing: content; /* as wide as the chosen model, where supported */
   max-width: 100%;
@@ -2041,8 +2040,11 @@ a.week-block:hover {
   font-size: 0.875rem;
 }
 
+/* A cell breaks only a word too long for any line, not every word (.md's anywhere): a narrow chat scrolls the
+   table sideways instead of squeezing its columns to a letter each. */
 .md th,
 .md td {
+  overflow-wrap: break-word;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
@@ -2189,6 +2191,34 @@ html:has(.viz:popover-open) {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 2px 12px 12px 12px;
+}
+
+/* A long chat lays out only the messages near the screen; the rest keep the room they took last time (or a guess
+   until they've had one), so opening or switching to one stays quick however long it is. Not the last few, which
+   MessageList shows first: a chat opens at its end, and scrolling there needs their real heights. Only where the
+   browser holds the view still as sizes come in (scroll anchoring): Safari has none, and the chat would jump. */
+@supports (overflow-anchor: auto) {
+  .chat-messages > .msg {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 320px;
+  }
+
+  .chat-messages > .msg-user {
+    contain-intrinsic-block-size: auto 80px;
+  }
+
+  .chat-messages > .msg:nth-last-child(-n + 8) {
+    content-visibility: visible;
+  }
+}
+
+/* A diagram's room before its frame starts, near the screen (Viz.tsx): the frame's own box. */
+.viz > .viz-placeholder {
+  box-sizing: content-box;
+  width: calc(100% - 2px);
+  max-height: 85vh;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
 }
 
 .composer {
@@ -2829,6 +2859,11 @@ html:has(.viz:popover-open) {
   border-bottom: 1px solid var(--border);
 }
 
+/* The sidebar's roadmap, for phones, where the sidebar is hidden in a session (shown in the media query below). */
+.session-roadmap {
+  display: none;
+}
+
 .session-back {
   display: none;
   margin-bottom: 6px;
@@ -2853,10 +2888,301 @@ html:has(.viz:popover-open) {
 .session-composer {
   position: sticky;
   bottom: 0;
+  z-index: 2;
   margin-top: 18px;
   padding: 12px 0 16px;
   background: var(--bg-raised);
   border-top: 1px solid var(--border);
+}
+
+/* Under the reply box, in one row: the session's model, in reach however far down you are, then the quick
+   replies (on a phone, Top first, and the replies on a row of their own once there's no room beside them). */
+.session-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline; /* the model lines up with the first row of replies when they wrap */
+  gap: 8px 12px;
+  margin-top: 10px;
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.session-foot .problem {
+  margin-left: 8px;
+}
+
+/* Beside the model while it has 18rem of the row, wrapping inside its own span after that. */
+.session-foot .quick-replies {
+  flex: 1 1 18rem;
+  margin-bottom: 0;
+}
+
+.session-foot .quick-replies .chip {
+  padding-inline: 8px;
+}
+
+/* A phone scrolls the whole page, so it has a way back up to the tabs; a wide screen's tabs never leave. */
+.to-top {
+  display: none;
+  align-self: center;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--subtle);
+  text-decoration: none;
+}
+
+.to-top svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Back to the newest message, once you've read more than a screen up: floats over the chat, above the box. */
+.jump-latest {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border-bright);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--subtle);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+  translate: -50% 0;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.jump-latest:hover {
+  color: var(--text);
+  border-color: var(--rose);
+}
+
+.session-body {
+  position: relative;
+}
+
+/* ---- The rail of your turns (tutor/Turns.tsx) --------------------------- */
+
+/* One dash per message you sent, down the chat's right side; the one you're reading is longer and rose.
+   Dashes share the rail's height when there are too many to space out. */
+.turn-rail {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  max-height: min(60%, 420px);
+  translate: 0 -50%;
+}
+
+.turn-dashes {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.turn-dashes li {
+  display: flex;
+  flex: 0 1 12px;
+  min-height: 3px;
+}
+
+.turn-dash {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 24px;
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.turn-dash::before {
+  content: "";
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-bright);
+  transition: width 0.15s ease, background-color 0.15s ease;
+}
+
+.turn-dash:hover::before,
+.turn-rail.open .turn-dash::before {
+  background: var(--subtle);
+}
+
+.turn-dash[aria-current]::before {
+  width: 16px;
+  background: var(--rose);
+}
+
+.turn-dash:focus-visible {
+  outline: none;
+}
+
+.turn-dash:focus-visible::before {
+  width: 16px;
+  height: 4px;
+  background: var(--rose);
+}
+
+/* Pointing at the rail shows where each turn starts, beside it. */
+.turn-panel {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: min(300px, calc(100vw - 72px));
+  max-height: min(420px, 70dvh);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-bright);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  scrollbar-width: thin;
+  translate: 0 -50%;
+}
+
+.turn-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  color: var(--subtle);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.turn-item:hover,
+.turn-item.pointed {
+  background: var(--bg-inset);
+  color: var(--text);
+}
+
+.turn-item[aria-current] {
+  border-left-color: var(--rose);
+  color: var(--text);
+}
+
+.turn-number {
+  flex: none;
+  min-width: 2ch;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.turn-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-dash::before,
+  .jump-latest {
+    transition: none;
+  }
+}
+
+/* Wide screens: in a session the page fits the window and the chat scrolls in its own box, so the tabs and the
+   sessions list stay where they are, and the reply box sits at the bottom of the panel. Only while the Tutor page
+   is in front (App.tsx): it stays mounted, hidden, under the board. */
+@media (min-width: 761px) {
+  html[data-page="tutor"] #root:has(> .tutor.in-session) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    padding-bottom: 16px;
+  }
+
+  .tutor.in-session {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    min-height: 0;
+  }
+
+  .tutor.in-session .tutor-sessions {
+    position: static;
+    max-height: none;
+  }
+
+  .tutor.in-session .tutor-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .tutor.in-session .tutor-main > p {
+    padding: 20px 24px;
+  }
+
+  .tutor.in-session .session {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .session-body {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Room on the right for the rail of turns, inside the scrollbar. */
+  .session-scroll {
+    height: 100%;
+    padding: 20px 34px 18px 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+
+  .tutor.in-session .session-composer {
+    position: relative;
+    margin-top: 0;
+    padding: 12px 24px 14px;
+  }
+}
+
+/* A phone: the page scrolls, so the rail keeps to the screen's right edge, over the panel's margin. */
+@media (max-width: 760px) {
+  .turn-rail {
+    position: fixed;
+    top: 45%;
+    right: max(0px, env(safe-area-inset-right));
+    max-height: 40dvh;
+  }
+
+  .to-top {
+    display: inline-flex;
+  }
 }
 
 .quick-replies {
@@ -2931,10 +3257,6 @@ html:has(.viz:popover-open) {
   color: var(--muted);
 }
 
-.card-reading .math-preview {
-  margin-top: 6px;
-}
-
 @media (max-width: 760px) {
   .tutor {
     grid-template-columns: minmax(0, 1fr);
@@ -2950,6 +3272,10 @@ html:has(.viz:popover-open) {
     display: none;
   }
 
+  .tutor.in-session .session-roadmap {
+    display: block;
+  }
+
   .tutor-main {
     padding: 16px 16px 0;
   }
@@ -2961,8 +3287,11 @@ html:has(.viz:popover-open) {
 
 /* ---- Question cards and roadmaps (agent/Cards.tsx) -------------------- */
 
+/* Its cards are never wider than the chat they're in, however narrow you drag it (the chat beside the canvas):
+   a single column that can shrink below what's in it, so a wide equation can't hold the whole card open. */
 .card-reply {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -2970,6 +3299,7 @@ html:has(.viz:popover-open) {
 .check-card,
 .roadmap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   padding: 12px 14px;
@@ -3060,6 +3390,14 @@ html:has(.viz:popover-open) {
   min-width: 0;
 }
 
+/* Inline math with nowhere to break (a long stretch between its = and + signs) scrolls sideways in its line
+   instead of running out of the card. */
+.check-card .md p:has(.katex),
+.card-pin-body .md p:has(.katex) {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .check-field {
   display: grid;
   gap: 4px;
@@ -3067,7 +3405,6 @@ html:has(.viz:popover-open) {
 }
 
 .check-field textarea,
-.card-reading textarea,
 .roadmap-change textarea {
   width: 100%;
   padding: 7px 10px;
@@ -3076,8 +3413,7 @@ html:has(.viz:popover-open) {
   border: 1px solid var(--border);
 }
 
-.check-card .field-label,
-.card-reading .field-label {
+.check-card .field-label {
   font-size: 0.8125rem;
 }
 
@@ -3128,25 +3464,85 @@ html:has(.viz:popover-open) {
   color: var(--subtle);
 }
 
+/* Below a reply's cards: the snapshot chip and the send button, on the right, under the boxes they send. */
 .card-send {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  justify-content: flex-end;
+  align-items: center;
   gap: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
 }
 
-.card-reading {
-  flex: 1 1 260px;
-  min-width: 0;
+/* Working a card on the session's canvas (Cards.tsx): the way there, beside the card's label; "Answer: on the
+   canvas", once it is; and, beside the send button, the snapshot of the canvas that goes with the answers. */
+.check-to-canvas {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 0.8125rem;
 }
 
-.card-reading summary {
-  color: var(--iris);
+.check-to-canvas svg,
+.card-chip svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.card-chip {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 4px 2px 8px;
   font-size: 0.8125rem;
+  color: var(--foam);
+  background: var(--bg);
+  border: 1px solid color-mix(in oklab, var(--foam) 55%, var(--border));
+}
+
+/* Without its remove button (a snapshot that has to go, for an answer on the canvas), even on both sides. */
+.card-chip:not(:has(.card-chip-remove)) {
+  padding-right: 8px;
+}
+
+.card-chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--subtle);
+  background: none;
+  border: 0;
   cursor: pointer;
-  padding: 5px 0;
+}
+
+.card-chip-remove:hover {
+  color: var(--text);
+  background: var(--bg-inset);
+}
+
+.card-chip-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.card-send .card-shot {
+  align-self: center;
+}
+
+.card-send-problem {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.check-said .check-on-canvas {
+  color: var(--foam);
 }
 
 .roadmap {
@@ -3229,6 +3625,130 @@ html:has(.viz:popover-open) {
   color: var(--subtle);
 }
 
+/* A proposed roadmap in the chat is one line (Cards.tsx: RoadmapLine). Its steps are in the side panel, or open in
+   place where there's none. Progress through it shows only in the panel. */
+.roadmap-line {
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.roadmap-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.roadmap-summary-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  color: var(--subtle);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roadmap-view {
+  font-size: 0.8125rem;
+  color: var(--iris);
+}
+
+.roadmap-tag {
+  font-size: 0.8125rem;
+  color: var(--foam);
+}
+
+.roadmap-summary:hover .roadmap-view {
+  text-decoration: underline;
+}
+
+.roadmap-inline {
+  display: grid;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.roadmap-inline .roadmap-goal,
+.roadmap-panel-body .roadmap-goal {
+  margin: 0;
+}
+
+/* The session's roadmap in the side panel, under the concept map link: closed, it's one line with where you are. */
+/* "Roadmap" and the smaller "Step 1 of 4" share a baseline; the icon and the arrow stay centered on the line. */
+.roadmap-panel > summary {
+  display: flex;
+  align-items: baseline;
+  margin-top: 6px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.roadmap-panel > summary svg {
+  flex: none;
+  align-self: center;
+}
+
+.roadmap-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.roadmap-panel > summary::after {
+  content: "›";
+  margin-left: auto;
+  padding: 0 4px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.roadmap-panel[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.roadmap-panel > summary:hover {
+  color: var(--text);
+}
+
+.roadmap-panel-state {
+  font-size: 0.8125rem;
+  color: var(--iris);
+}
+
+.roadmap-panel-body {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 4px 9px;
+  padding-left: 12px;
+  border-left: 2px solid var(--iris);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+/* A roadmap's View in the chat points here. */
+.roadmap-panel-flash > summary {
+  animation: roadmap-flash 1s ease-out;
+}
+
+@keyframes roadmap-flash {
+  from {
+    background: color-mix(in oklab, var(--iris) 35%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .roadmap-panel-flash > summary {
+    animation: none;
+  }
+}
+
 .roadmap-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3255,6 +3775,11 @@ html:has(.viz:popover-open) {
 .answers-sent {
   display: grid;
   gap: 2px;
+}
+
+/* The snapshot of the canvas sent with your answers, as your message's photos show. */
+.answers-sent .msg-photos {
+  margin-bottom: 4px;
 }
 
 .answers-sent p {
@@ -3835,15 +4360,23 @@ html:has(.viz:popover-open) {
 }
 
 /* On a phone Excalidraw puts this slot in its crowded toolbar row; drop the buttons just below it instead,
-   clear of its own column of buttons at the right edge, and the pinned problem below them. */
+   clear of its own column of buttons at the right edge, and the pinned card below them, across the canvas. */
 .excalidraw--mobile .canvas-actions {
   position: absolute;
   top: 56px;
   right: 46px;
 }
 
-.canvas-stage:has(.excalidraw--mobile) .problem-pin {
-  top: 120px;
+.canvas-stage:has(.excalidraw--mobile) .card-pin {
+  top: 104px;
+  left: 8px;
+  right: 8px;
+  width: auto;
+  max-height: 42%;
+}
+
+.canvas-stage:has(.excalidraw--mobile) .card-pin.collapsed {
+  left: auto;
 }
 
 /* Unread notes from the tutor, in its ink (annotate.ts). */
@@ -3930,33 +4463,48 @@ html:has(.viz:popover-open) {
   margin: 0;
 }
 
+/* Above the latest few messages, which are all the chat beside the canvas shows at first. */
+.canvas-chat-earlier {
+  display: block;
+  margin: 0 auto 12px;
+}
+
 .canvas-chat-composer {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
 }
 
-/* The problem the tutor found, pinned over the canvas at the top right (Excalidraw keeps its tool
-   settings on the left). In the tutor's ink, like its notes. */
-.problem-pin {
+/* The question you're working (or the problem the tutor found), pinned over the canvas at the top right, where
+   Excalidraw keeps nothing (its tool settings are on the left) (canvas/CardPin.tsx). In the tutor's ink, like its
+   notes and its cards in the chat. */
+.card-pin {
   position: absolute;
   top: 64px;
   right: 12px;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  width: min(380px, 55%);
-  max-height: 45%;
+  width: min(400px, 55%);
+  max-height: calc(100% - 80px);
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-left: 3px solid var(--foam);
   box-shadow: 0 6px 22px rgb(0 0 0 / 0.35);
 }
 
-.problem-pin.collapsed {
+.card-pin.collapsed {
   width: auto;
 }
 
-.problem-pin-toggle {
+.card-pin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding-right: 8px;
+}
+
+.card-pin-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3969,7 +4517,7 @@ html:has(.viz:popover-open) {
   cursor: pointer;
 }
 
-.problem-pin-toggle::after {
+.card-pin-toggle::after {
   content: "";
   width: 6px;
   height: 6px;
@@ -3978,22 +4526,114 @@ html:has(.viz:popover-open) {
   transform: rotate(45deg) translate(-2px, -2px);
 }
 
-.problem-pin-toggle[aria-expanded="false"]::after {
+.card-pin-toggle[aria-expanded="false"]::after {
   transform: rotate(-45deg);
 }
 
-.problem-pin-body {
+/* One tab per question in the reply, each with a mark for where it is: a ring not started, gold answered here,
+   foam on the canvas. */
+.card-pin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.card-pin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  font: 400 0.8125rem/1.5 var(--font-display);
+  color: var(--subtle);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.card-pin-tab::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+
+.card-pin-drafted::after {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+
+.card-pin-canvas::after {
+  background: var(--foam);
+  border-color: var(--foam);
+}
+
+.card-pin-tab:hover {
+  border-color: var(--border-bright);
+}
+
+.card-pin-tab[aria-selected="true"] {
+  color: var(--text);
+  background: var(--bg-inset);
+  border-color: var(--rose);
+}
+
+/* "Send" beside the tabs while the card is folded away, as small as they are. */
+.card-pin-send {
+  padding: 2px 12px;
+  font-size: 0.8125rem;
+}
+
+.card-pin-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   overflow: auto;
   padding: 0 14px 12px;
   font-size: 0.9375rem;
 }
 
-.problem-pin-body .md > :first-child {
+.card-pin-body .md > :first-child {
   margin-top: 0;
 }
 
-.problem-pin-body .md > :last-child {
+.card-pin-body .md > :last-child {
   margin-bottom: 0;
+}
+
+.card-pin .check-choice {
+  padding: 5px 8px;
+}
+
+.card-pin .field-label {
+  font-size: 0.8125rem;
+}
+
+.card-pin-note {
+  justify-self: start;
+  font-size: 0.8125rem;
+}
+
+.card-pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-top: 4px;
+}
+
+.card-pin-count {
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.card-pin-actions .text-button {
+  font-size: 0.8125rem;
+}
+
+.card-pin .problem {
+  margin: 0;
 }
 
 /* A Tutor session's canvas covers the whole window, its chat beside it (canvas/SessionCanvas.tsx). */
@@ -4007,8 +4647,27 @@ html:has(.viz:popover-open) {
   background: var(--bg);
 }
 
+/* Closed, it stays mounted to open again at once (and to send from the chat), but it isn't drawn or laid out. */
+.session-canvas[data-hidden] {
+  content-visibility: hidden;
+  visibility: hidden;
+}
+
+/* The chat under the open canvas keeps its place and its height, without being laid out or drawn
+   (tutor/TutorPage.tsx). The height is the one the browser remembers from while it showed (`auto`), which it
+   only records while this applies, so it applies all the time; it does nothing until the chat is covered. */
+.session-body,
+.session-composer {
+  contain-intrinsic-block-size: auto 100vh;
+}
+
+.session-body[data-covered],
+.session-composer[data-covered] {
+  content-visibility: hidden;
+}
+
 /* Nothing scrolls behind it, so the page's scrollbar gutter can go too. */
-html:has(.session-canvas) {
+html:has(.session-canvas:not([data-hidden])) {
   overflow: hidden;
   scrollbar-gutter: auto;
 }

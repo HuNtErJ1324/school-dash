@@ -131,6 +131,45 @@ test("your messages and sent answers show their math drawn", () => {
   assert.doesNotMatch(html, /\$x\^2\/2\$|\$\+C\$/);
 });
 
+test("the tutor's math is KaTeX's own markup, with short inline math kept on a line with its punctuation", () => {
+  const html = render(h(ui.Markdown, { text: "So $x_0$, then dom($f$).\n\n$$\n\\frac{a}{b}\n$$\n\n```math\nE = mc^2\n```" }));
+  assert.equal(html.match(/class="katex"/g).length, 4);
+  assert.equal(html.match(/class="katex-display"><span class="katex">/g).length, 2); // no wrapper of ours between
+  assert.match(html, /<span class="nobr"><span class="katex">.*?<\/span>,<\/span>/);
+  assert.match(html, /<span class="nobr">\(<span class="katex">.*?<\/span>\)\.<\/span>/);
+  assert.match(html, /<mi>f<\/mi>/); // the MathML copy, for screen readers
+  assert.doesNotMatch(html, /data-tex|\$/);
+  // A mistake shows its source in red, and raw HTML in the TeX stays text.
+  assert.match(render(h(ui.Markdown, { text: "Bad $\\frac{$ here" })), /class="katex-error"[^>]*>\\frac\{</);
+  assert.doesNotMatch(render(h(ui.Markdown, { text: "$\\text{<b>x</b>}$" })), /<b>/);
+  // A long formula may wrap, so it isn't glued to its period.
+  assert.doesNotMatch(render(h(ui.Markdown, { text: "Then $\\sum_{i=0}^{n} a_i x^i + \\int_0^1 f(t)\\,dt$." })), /nobr/);
+});
+
+test("markdown is parsed once per text", () => {
+  const text = "Some **bold** and $x^2$.";
+  assert.equal(ui.markdownTree(text), ui.markdownTree(text));
+  assert.notEqual(ui.markdownTree(text), ui.markdownTree(text + " More."));
+});
+
+test("a long chat shows its last messages first and says the rest are coming; a short one shows them all", () => {
+  const user = (id) => ({ id, role: "user", status: "ready", text: `Question ${id}`, photos: [], answers: null });
+  const reply = (id) => ({ id, role: "assistant", status: "ready", text: `Answer ${id}` });
+  const messages = Array.from({ length: 12 }, (_, i) => (i % 2 ? reply(i + 1) : user(i + 1)));
+  const long = render(h(ui.MessageList, { messages, ask: { busy: false } }));
+  assert.match(long, /<ol class="chat-messages" data-filling="true">/);
+  assert.deepEqual([...long.matchAll(/data-message="(\d+)"/g)].map((m) => Number(m[1])), [5, 6, 7, 8, 9, 10, 11, 12]);
+  const short = render(h(ui.MessageList, { messages: messages.slice(-8), ask: { busy: false } }));
+  assert.match(short, /<ol class="chat-messages">/);
+  assert.equal(short.match(/data-message=/g).length, 8);
+});
+
+test("a diagram keeps its room until it comes near the screen", () => {
+  const html = render(h(ui.Markdown, { text: "```viz\n<p>Hello</p>\n```" }));
+  assert.match(html, /<figure class="viz"[^>]*><div class="viz-placeholder" style="height:300px"><\/div>/);
+  assert.doesNotMatch(html, /<iframe/);
+});
+
 test("a draft is kept in localStorage until sent, and comes back when its box does", () => {
   ui.writeDraft("conversation:7", { text: "Is it $e^{x}$?", photos: ["p1"] });
   assert.deepEqual(JSON.parse(localStorage.getItem("draft:conversation:7")).v, { text: "Is it $e^{x}$?", photos: ["p1"] });
@@ -164,4 +203,76 @@ test("drafts nobody has touched in a month are forgotten", () => {
   assert.equal(localStorage.getItem("draft:broken"), null);
   assert.notEqual(localStorage.getItem("draft:new"), null);
   assert.equal(localStorage.getItem("other"), "kept");
+});
+
+test("only a proposed roadmap shows in the chat, as one line; its steps open in place where there's no side panel", () => {
+  const steps = [{ title: "Eigenvalues" }, { title: "The diagonalizable case", detail: "Write M = PDP⁻¹." }, { title: "Repeated roots" }];
+  const block = (o) => "```roadmap\n" + JSON.stringify({ goal: "compute e^{Mt}", steps, ...o }) + "\n```";
+  // Where the teaching is belongs to the side panel: the reply keeps its words and loses the roadmap.
+  const progress = [{ id: 1, role: "assistant", status: "ready", text: "Next, **predict** this.\n" + block({ at: 2 }) + "\nThen we check." }];
+  const reply = render(h(ui.MessageList, { messages: progress, ask: { busy: false } }));
+  assert.match(reply, /<strong>predict<\/strong> this.*Then we check/);
+  assert.doesNotMatch(reply, /roadmap|Step 2 of 3|diagonalizable/);
+
+  // A plan waiting on you starts open in the chat, with its buttons, unless the side panel shows it.
+  const plan = [{ id: 2, role: "assistant", status: "ready", text: block({ known: ["matrices"] }) }];
+  const open = render(h(ui.MessageList, { messages: plan, ask: { busy: false } }));
+  assert.match(open, /3 steps to compute e\^\{Mt\}/);
+  assert.match(open, /aria-expanded="true"/);
+  assert.match(open, /Eigenvalues.*Write M = PDP⁻¹.*Repeated roots/);
+  assert.match(open, /Let&#x27;s go with it/);
+  const host = { show() {} };
+  const beside = render(h(ui.RoadmapHost.Provider, { value: host }, h(ui.MessageList, { messages: plan, ask: { busy: false } })));
+  assert.doesNotMatch(beside, /roadmap-steps|aria-expanded/);
+  assert.match(beside, /Let&#x27;s go with it/);
+});
+
+test("the side panel shows the session's latest roadmap and says where you are", () => {
+  const block = (o) => "```roadmap\n" + JSON.stringify({ goal: "solve the heat equation", steps: ["Separate", "Solve each ODE", "Fit the data"], ...o }) + "\n```";
+  const panel = (messages) => render(h(ui.RoadmapPanel, { messages, open: true, onOpen() {} }));
+  assert.equal(panel([{ id: 1, role: "assistant", status: "ready", text: "No plan yet." }]), "");
+
+  const waiting = [{ id: 1, role: "assistant", status: "ready", text: block({}) }];
+  assert.match(panel(waiting), /Proposed.*To solve the heat equation.*Separate.*Fit the data.*Take it or change it in the chat/);
+
+  const later = [
+    ...waiting,
+    { id: 2, role: "user", answers: { message_id: 1, cards: [], roadmap: { accepted: true, note: "" }, reading: "" } },
+    { id: 3, role: "assistant", status: "ready", text: block({ at: 2 }) },
+    { id: 4, role: "assistant", status: "running", text: "" },
+  ];
+  assert.equal(ui.latestRoadmap(later).message.id, 3);
+  const html = panel(later);
+  assert.match(html, /Step 2 of 3/);
+  assert.match(html, /roadmap-done.*Separate.*roadmap-now.*Solve each ODE.*roadmap-later.*Fit the data/);
+  assert.doesNotMatch(html, /Take it or change it/);
+  assert.match(panel(later.slice(0, 2)), /Taken/);
+  // In the chat, a plan you took stays one line.
+  const chat = render(h(ui.MessageList, { messages: later.slice(0, 2), ask: { busy: false } }));
+  assert.match(chat, /3 steps to solve the heat equation.*Taken/);
+  assert.doesNotMatch(chat, /You took this plan|check-sure/);
+});
+
+test("each of your turns is named by what you wrote or did", () => {
+  const user = (over) => ({ id: 1, role: "user", status: "ready", text: "", photos: [], canvas: null, answers: null, ...over });
+  assert.equal(ui.turnLabel(user({ text: "  Why is\n the TLB\tfast? " })), "Why is the TLB fast?");
+  assert.equal(ui.turnLabel(user({ text: "", photos: ["p1"] })), "Sent a photo");
+  assert.equal(ui.turnLabel(user({ canvas: { kind: "help" } })), "Asked for help on the canvas");
+  const card = (answer) => ({ index: 0, question: "Q", choice: null, answer, thinking: "", confidence: null });
+  const answers = (over) => user({ text: "Answers: …", answers: { message_id: 1, cards: [], roadmap: null, reading: "", ...over } });
+  assert.equal(ui.turnLabel(answers({ cards: [card("It caches translations"), card("")] })), "Answered: It caches translations");
+  assert.equal(ui.turnLabel(answers({ cards: [card("a"), card("b")] })), "Answered 2 questions: a");
+  assert.equal(ui.turnLabel(answers({ cards: [card("")] })), "Skipped the questions");
+  assert.equal(ui.turnLabel(answers({ roadmap: { accepted: true, note: "" } })), "Took the roadmap");
+});
+
+test("the rail has a dash per turn, lights the one you're reading and is one tab stop", () => {
+  const turn = (id, text) => ({ id, role: "user", status: "ready", text, photos: [], canvas: null, answers: null });
+  const turns = [turn(1, "First question"), turn(3, "Second question"), turn(5, "Third")];
+  assert.equal(render(h(ui.TurnRail, { turns: turns.slice(0, 1), active: 1, onJump() {} })), "");
+  const html = render(h(ui.TurnRail, { turns, active: 3, onJump() {} }));
+  assert.equal(html.match(/class="turn-dash"/g).length, 3);
+  assert.match(html, /aria-label="Turn 2: Second question" aria-current="true"/);
+  assert.equal(html.match(/tabindex="0"/g).length, 1);
+  assert.doesNotMatch(html, /turn-panel/); // the list of turns opens on pointing at the rail
 });
