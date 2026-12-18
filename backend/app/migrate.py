@@ -3,6 +3,7 @@
 New tables come from create_all. New columns on existing tables are added here, which is
 enough as long as every schema change is additive and each new column is nullable or has
 a default. A change that needs more than that (renames, type changes) should bring in Alembic.
+Small data fixes that keep old rows meaningful go at the end of upgrade; each must be safe to rerun.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ def upgrade(engine: Engine) -> None:
                     f"CREATE INDEX IF NOT EXISTS {index.name} ON {table.name} "
                     f"({', '.join(c.name for c in index.columns)})"
                 ))  # fmt: skip
+        # The Canvas tab is gone: its chats carry on as plain Tutor sessions, each opening its canvas from there.
+        conn.execute(text("UPDATE conversations SET mode = 'ask' WHERE mode = 'canvas'"))
 
 
 def _sql_literal(value: object) -> str:

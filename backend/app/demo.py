@@ -103,7 +103,7 @@ def seed(config_path: Path, data_dir: Path) -> None:
     engine.dispose()
 
 
-# Colors as the canvas page stores them: Excalidraw's dark mode inverts the drawing, so the student's ink shows
+# Colors as a canvas stores them: Excalidraw's dark mode inverts the drawing, so the student's ink shows
 # as the page's text color and the tutor's as foam on a dark note (frontend/src/canvas/).
 PEN, INK, NOTE_FILL = "#0f0d26", "#003b46", "#e8e5ff"
 HAND, NOTE_FONT = 5, 6  # Excalidraw's Excalifont and Nunito
@@ -124,7 +124,7 @@ def seed_canvas(s, now: datetime) -> None:
     s.add(conv)
     s.flush()
     turns = [
-        ("user", "Let's do PS3 problem 5 on the canvas", {"kind": "setup"}),
+        ("user", "Let's do PS3 problem 5 on the canvas", {"kind": "chat"}),
         ("assistant", "It's pinned at the top: an induction proof. Start with the base case, and press Help "
                       "when you want a nudge.", None),
         ("user", "Help", {"kind": "help"}),

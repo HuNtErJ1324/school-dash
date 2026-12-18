@@ -97,35 +97,15 @@ them) and nothing else: no cookies, no `.env`. The dashboard asks it for three t
   button attaches photos of your handwritten work (up to four a message; on a phone it offers the camera),
   and the agent looks at them and gives feedback on your work. Photos are stored upright, at most
   1600 px, without their metadata (no location), in `data/uploads/`.
-- **Working a problem by hand**, on the **Canvas** page (`/canvas`): an [Excalidraw](https://excalidraw.com)
-  whiteboard you share with the tutor. Name the problem ("HW 3 problem 2") and it finds it in your course
-  materials and pins it over the canvas, or attach a photo of it. Write your work with a pen or stylus;
-  **Help** (or the chat beside the canvas) sends the tutor a snapshot of the whole canvas, and it answers
-  with notes in teal next to the step in question, arrows and circles, plus a line in the chat. Notes are
-  hints and questions, never the next step done for you. Canvases save as you draw (`data/canvases/` holds
-  their images) and keep their conversations. Excalidraw's fonts are served from the dashboard itself.
-  Any Tutor session can open a canvas too: the canvas button, above the camera in the reply box, opens it full
-  screen with the session's chat beside it (`/tutor/<id>/canvas`; ✕ goes back), so you can work a quiz
-  question or an example by hand. The session keeps its
-  mode; Help and messages sent from there carry a snapshot, and the tutor can pin a problem over the
-  canvas for you to work. Deleting the session deletes its canvas.
-- **Talking instead of typing**, in any reply box once the `speech` container (or Hex, below) is running. The mic
-  beside **Send** records you (tap it again when you're done) and puts what you said in the box, for you to check and
-  send. Whisper is told your course names and the session's topic first, so it spells "semaphore" and "Riemann" the
-  way your courses do. The speaker in a reply's corner reads it aloud, and the headphones button reads every reply as
-  it arrives (on that device, until you turn it off), so you can work on the canvas, pen in hand, and listen. Math is
-  said the way a teacher would say it ("the limit as n goes to infinity of 1 over n"); diagrams and code are
-  mentioned, not read. The voice and its speed are `voice:` in config.yaml. When nothing can take dictation, the mic
-  hides; when the speech container isn't answering, replies are read in the browser's own voice. Recordings go to
-  the speech container or Hex, both on your server, and nowhere else, and nothing keeps them.
-
-  If you run [Hex](https://github.com/anomalyco/hex) on the server's desktop, it can write down what you say
-  instead: it's about four times as fast, and it uses the model Hex dictates with, so the GPU holds one copy of it.
-  Run Hex once, `mkdir data/hex`, and set `COMPOSE_PROFILES=hex` in .env to turn on the `hex` service. Hex can't be
-  told your course names, and it runs only while you're logged in to the desktop. Whisper writes down what you say
-  only while Hex isn't running, and never while it is, even when Hex is busy; `voice.stt_model: ""` in config.yaml
-  turns Whisper off, and then the mic hides while Hex isn't running. The page sends recordings as 16 kHz WAV, which
-  Hex needs.
+- **Working a problem by hand**, on a Tutor session's canvas: an [Excalidraw](https://excalidraw.com) whiteboard
+  you share with the tutor. The canvas button, above the camera in the reply box, opens it full screen with the
+  session's chat beside it (`/tutor/<id>/canvas`; ✕ goes back). Write your work with a pen or stylus; **Help**
+  (or the chat beside the canvas) sends the tutor a snapshot of the whole canvas, and it answers with notes in
+  teal next to the step in question, marks, arrows and circles, plus a line in the chat. Notes are hints and
+  questions, never the next step done for you. The session keeps its mode, and the tutor can pin a problem over
+  the canvas for you to work (name one, like "HW 3 problem 2", and it finds it in your course materials).
+  Canvases save as you draw (`data/canvases/` holds their images), and deleting the session deletes its canvas.
+  Excalidraw's fonts are served from the dashboard itself.
 - **Diagrams**, in any answer or brief, without your asking: when a picture would carry an idea better than a
   paragraph (a page table, a recursion tree, a region of integration), the agent draws one, and when watching it
   move would teach more (a page-table walk, rectangles narrowing under a Riemann sum), it's interactive, with
@@ -230,16 +210,9 @@ prime-agent and `ANTHROPIC_API_KEY`).
 2. `cp .env.example .env` and fill in `TS_AUTHKEY` and `CANVAS_FEED_URL`, and for the agent
    `ANTHROPIC_API_KEY`, `PRIME_AGENT_DIR` (where prime-agent is installed) and your `PUID`/`PGID`.
 3. `cp config.example.yaml config.yaml` and edit it (your section, course colors, your hours).
-4. For voice, the `speech` container needs the server's NVIDIA GPU (4 GB of video memory is enough): install the
-   NVIDIA driver, 575 or newer, and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-   (then `sudo nvidia-ctk runtime configure --runtime=docker` and `sudo systemctl restart docker`). Check that
-   containers see the GPU with `docker run --rm --gpus all ubuntu nvidia-smi`. On an older driver, use the image
-   tag `0.9.0-rc.3-cuda-12.4.1`. With no GPU, see the `speech` service's comment in `docker-compose.yml`. For
-   dictation through Hex, see "Talking instead of typing" above.
-5. `mkdir -p data/agent-home data/agent-workspace data/snapshot data/library data/uploads` (so these are
-   yours, not root's; add `data/hex` for Hex), then `docker compose up -d --build`. The speech container downloads its models (about
-   2 GB) the first time; `docker compose logs -f speech` shows when it's ready.
-6. Open `https://school.<your-tailnet>.ts.net`. On your phone, use Share → Add to Home
+4. `mkdir -p data/agent-home data/agent-workspace data/snapshot data/library data/uploads` (so these are
+   yours, not root's), then `docker compose up -d --build`.
+5. Open `https://school.<your-tailnet>.ts.net`. On your phone, use Share → Add to Home
    Screen to get it as an app.
 
 After editing `config.yaml`, run `docker compose restart app`. After changing `.env`, run

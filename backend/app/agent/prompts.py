@@ -180,14 +180,8 @@ MODES: dict[str, tuple[str, str | None]] = {
                "before explaining anything, to see what I already know. From that, make a short study plan for "
                "the time left and work through it with me: support where I'm weak, harder problems where I'm not. "
                "When I've shown a topic, say so in a line and move on rather than asking more about it."),
-    "canvas": ("Canvas", "We're working one problem together on a shared canvas (see \"The shared canvas\" in "
-               "AGENTS.md): I write my work there and you add notes to it. The work is mine, so step in only when "
-               "I press Help or ask, with the lightest help that gets me moving, and tell me plainly when I've "
-               "got it right."),
 }  # fmt: skip
 
-# What the Canvas tab sends: the student set up a problem, pressed Help, or wrote in the chat beside it.
-CANVAS_KINDS = {"setup": "Setup", "help": "Help", "chat": "Message"}
 HELP_TEXT = "Help"  # a Help press with nothing typed, as the chat shows it
 
 
@@ -207,43 +201,19 @@ def chat_prompt(
     return f"[Tutoring session: {label}{context}]\n{instruction}\n\n{text}"
 
 
-def canvas_prompt(text: str, canvas: dict, photos: list[str], first: bool, course: str | None = None) -> str:
-    """A message from the Canvas tab, with the snapshot of the canvas it carries and how big a note is in it."""
-    kind = canvas.get("kind", "chat")
-    lines = []
-    if first:
-        label, instruction = MODES["canvas"]
-        lines += [f"[Tutoring session: {label}{f' (course {course})' if course else ''}]", instruction, ""]
-    said = "" if kind == "help" and text == HELP_TEXT else f" {text}"
-    lines.append(f"[Canvas: {CANVAS_KINDS.get(kind, 'Message')}]{said}")
-    return "\n".join(lines + _canvas_pictures(canvas, photos))
-
-
 def session_canvas_prompt(
-    text: str, canvas: dict, photos: list[str], item: ItemOut | None, tz: ZoneInfo, first: bool, mode: str,
-    course: str | None = None,
-) -> str:  # fmt: skip
+    text: str, canvas: dict, item: ItemOut | None, tz: ZoneInfo, first: bool, mode: str, course: str | None = None
+) -> str:
     """A Tutor session's message sent with its canvas open beside the chat: the session's own prompt (its mode
-    still holds), then the canvas."""
+    still holds), then the snapshot of the canvas it carries and how big a note is in it."""
     help_press = canvas.get("kind") == "help" and text == HELP_TEXT
     prompt = chat_prompt("[Canvas: Help]" if help_press else text, item, tz, first=first, mode=mode, course=course)
-    pictures = _canvas_pictures(canvas, photos) or ["[It's empty so far.]"]
-    return f"{prompt}\n\n" + "\n".join(["[Sent with the session's canvas open beside the chat.]", *pictures])
-
-
-def _canvas_pictures(canvas: dict, photos: list[str]) -> list[str]:
-    """What a canvas message shows the agent: a photo of the problem, and the snapshot of the canvas."""
-    lines = []
-    snapshot = canvas.get("snapshot")
-    problem = [p for p in photos if p != snapshot]
-    if problem:
-        paths = ", ".join(f'"uploads/{p}.jpg"' for p in problem)
-        lines.append(f"[The student's photo of the problem, now on the canvas: await attach_image({paths})]")
-    if snapshot:
+    picture = "[It's empty so far.]"
+    if snapshot := canvas.get("snapshot"):
         (w, h), (nw, nh) = canvas["size"], canvas["note"]
-        lines.append(f"[Snapshot of the canvas, {w}×{h} px; a note takes about {nw}×{nh} px of it. Look before "
-                     f'replying: await attach_image("uploads/{snapshot}.jpg")]')  # fmt: skip
-    return lines
+        picture = (f"[Snapshot of the canvas, {w}×{h} px; a note takes about {nw}×{nh} px of it. Look before "
+                   f'replying: await attach_image("uploads/{snapshot}.jpg")]')  # fmt: skip
+    return f"{prompt}\n\n[Sent with the session's canvas open beside the chat.]\n{picture}"
 
 
 def with_photos(prompt: str, photos: list[str]) -> str:

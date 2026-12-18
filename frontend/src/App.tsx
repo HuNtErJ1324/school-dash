@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 
 import { Board } from "./board/Board";
 import { Header, type Page } from "./Header";
@@ -8,17 +8,13 @@ import { QuarterProvider, useQuarter } from "./quarter";
 import { usePath } from "./router";
 import { TutorPage } from "./tutor/TutorPage";
 
-// The canvas brings Excalidraw (a few MB), so it loads only when you open the tab.
-const CanvasPage = lazy(() => import("./canvas/CanvasPage"));
-
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
 export function App() {
   const [editing, setEditing] = useState(false);
   const path = usePath();
   const tutor = /^\/tutor(?:\/(\d+)(\/canvas)?)?\/?$/.exec(path);
-  const canvas = /^\/canvas(?:\/(\d+))?\/?$/.exec(path);
-  const page: Page = tutor ? "tutor" : canvas ? "canvas" : "board";
+  const page: Page = tutor ? "tutor" : "board";
   return (
     <QueryClientProvider client={client}>
       <QuarterProvider>
@@ -27,10 +23,6 @@ export function App() {
         <LoginNotice />
         {tutor ? (
           <TutorPage conversationId={tutor[1] ? Number(tutor[1]) : null} canvas={Boolean(tutor[1] && tutor[2])} />
-        ) : canvas ? (
-          <Suspense fallback={<p className="quiet">Loading the canvas…</p>}>
-            <CanvasPage canvasId={canvas[1] ? Number(canvas[1]) : null} />
-          </Suspense>
         ) : (
           <Board editing={editing} />
         )}

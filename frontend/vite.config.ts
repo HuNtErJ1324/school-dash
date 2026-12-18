@@ -14,7 +14,7 @@ export default defineConfig({
 const FONTS = fileURLToPath(new URL("node_modules/@excalidraw/excalidraw/dist/prod/fonts", import.meta.url));
 
 /**
- * The Canvas tab's fonts, served from /excalidraw/fonts (src/canvas/assets.ts points Excalidraw there)
+ * The canvas's fonts (Excalidraw's), served from /excalidraw/fonts (src/canvas/assets.ts points Excalidraw there)
  * instead of its CDN. All but Xiaolai: that's 13 MB of Chinese, Japanese and Korean glyphs, which
  * Excalidraw still fetches from its CDN if such text is ever drawn.
  */

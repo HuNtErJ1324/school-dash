@@ -21,8 +21,7 @@ export type Action =
   | { arrow: Point[]; label?: string } // its head is at the last point
   | { text: string; at: Point } // bare writing, no box
   | { sketch: string; at: Point; width: number } // an SVG drawing of the tutor's
-  | { problem: string } // shown pinned over the canvas (CanvasBoard's ProblemCard), with its math rendered
-  | { title: string };
+  | { problem: string }; // shown pinned over the canvas (CanvasBoard's ProblemCard), with its math rendered
 
 const BLOCK = /```canvas[^\n]*\n([\s\S]*?)```/g;
 
@@ -78,7 +77,6 @@ function valid(a: unknown): Action | null {
   }
   if (typeof o.text === "string" && o.text.trim() && isPoint(o.at)) return { text: o.text.trim().slice(0, 300), at: o.at };
   if (typeof o.problem === "string" && o.problem.trim()) return { problem: o.problem.trim() };
-  if (typeof o.title === "string" && o.title.trim()) return { title: o.title.trim().slice(0, 200) };
   return null;
 }
 

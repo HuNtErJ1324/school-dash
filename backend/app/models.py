@@ -204,7 +204,7 @@ class Message(Base):
     status: Mapped[str]  # ready, running, error
     text: Mapped[str]
     photos: Mapped[list[str] | None] = mapped_column(JSON)  # ids of attached photos (see uploads.py)
-    # Sent from a canvas: what the student did (setup, help, chat) and the snapshot of the canvas sent with it.
+    # Sent from a session's canvas: what the student did (help, chat) and the snapshot of the canvas sent with it.
     canvas: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error: Mapped[str | None]
     model: Mapped[str | None]  # an answer's: the "provider/model" that wrote it
@@ -213,9 +213,8 @@ class Message(Base):
 
 
 class Canvas(Base):
-    """A whiteboard shared with the tutor: one of the Canvas tab's, with a conversation of its own (mode
-    "canvas"), or the one a Tutor session opened beside its chat. The drawing is Excalidraw's scene; its
-    images are files under data/canvases/<id>/ (canvases.py)."""
+    """The whiteboard a Tutor session opened beside its chat, shared with the tutor. The drawing is Excalidraw's
+    scene; its images are files under data/canvases/<id>/ (canvases.py)."""
 
     __tablename__ = "canvases"
 

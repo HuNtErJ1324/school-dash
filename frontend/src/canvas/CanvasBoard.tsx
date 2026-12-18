@@ -12,8 +12,7 @@ import { useAgent, useConversation } from "../agent/hooks";
 import { Markdown } from "../agent/Markdown";
 import { courseStyle } from "../courses";
 import { useAllCourses } from "../hooks";
-import { Link, navigate } from "../router";
-import { CloseIcon, TrashIcon } from "../ui/icons";
+import { CloseIcon } from "../ui/icons";
 import {
   type Action,
   blobToDataUrl,
@@ -27,7 +26,7 @@ import {
   snapshot,
 } from "./annotate";
 import { ChatResizer, useChatSize } from "./ChatResizer";
-import { useCanvasAsk, useDeleteCanvas, useRenameCanvas } from "./hooks";
+import { useCanvasAsk } from "./hooks";
 
 /** The page's bookkeeping, saved with the drawing. */
 interface PageState {
@@ -42,12 +41,6 @@ function readState(raw: Record<string, unknown>): PageState {
   return { applied, frames, ...(typeof raw.problem === "string" && { problem: raw.problem }) };
 }
 
-const QUICK_REPLIES: { label: string; text: string }[] = [
-  { label: "Check my work", text: "Check my work so far." },
-  { label: "Smaller hint", text: "That's still too much. Give me a smaller hint." },
-  { label: "Where's this covered?", text: "Where is this covered in the course materials?" },
-];
-
 /** How a Tutor session shows its canvas: full screen, with the session's chat beside it and a way back. */
 export interface SessionOptions {
   title: string;
@@ -56,11 +49,8 @@ export interface SessionOptions {
   onClose: () => void;
 }
 
-/**
- * A canvas, once its images are in: Excalidraw needs them as data URLs before it draws the scene. On its own
- * (the Canvas tab) it has a header to rename or delete it; in a Tutor session, the session's header does that.
- */
-export function CanvasBoard({ canvas, session }: { canvas: CanvasData; session?: SessionOptions }) {
+/** A Tutor session's canvas, once its images are in: Excalidraw needs them as data URLs before it draws the scene. */
+export function CanvasBoard({ canvas, session }: { canvas: CanvasData; session: SessionOptions }) {
   const [initial, setInitial] = useState<ExcalidrawInitialDataState | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
@@ -101,7 +91,7 @@ async function loadInitial(canvas: CanvasData): Promise<ExcalidrawInitialDataSta
   };
 }
 
-function Board({ canvas, initial, session }: { canvas: CanvasData; initial: ExcalidrawInitialDataState; session?: SessionOptions }) {
+function Board({ canvas, initial, session }: { canvas: CanvasData; initial: ExcalidrawInitialDataState; session: SessionOptions }) {
   const excalidraw = useRef<ExcalidrawImperativeAPI | null>(null);
   const page = useRef(readState(canvas.state));
   const saver = useAutosave(canvas, page);
@@ -116,11 +106,8 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
   const ask = useCanvasAsk(canvas.id);
   const agent = useAgent();
   const courses = useAllCourses();
-  const { mutate: rename } = useRenameCanvas();
-  const remove = useDeleteCanvas();
-  const [title, setTitle] = useState(canvas.title);
-  // A session's chat starts open beside its canvas, unless the screen is too narrow for both.
-  const [chatOpen, setChatOpen] = useState(() => Boolean(session) && matchMedia("(min-width: 761px)").matches);
+  // The chat starts open beside the canvas, unless the screen is too narrow for both.
+  const [chatOpen, setChatOpen] = useState(() => matchMedia("(min-width: 761px)").matches);
   const [unread, setUnread] = useState(0);
   const chatSize = useChatSize();
   const [sending, setSending] = useState(false);
@@ -132,17 +119,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
   const busy = sending || answering || ask.isPending;
   const agentReady = !agent.data || agent.data.ready;
   const course = courses.data?.find((c) => c.id === canvas.course_id) ?? null;
-  const spent = messages.reduce((sum, m) => sum + (m.cost ?? 0), 0);
 
-  const retitle = useCallback(
-    (next: string) => {
-      const clean = next.trim().slice(0, 200);
-      if (!clean) return;
-      setTitle(clean);
-      rename({ id: canvas.id, title: clean });
-    },
-    [canvas.id, rename],
-  );
   const { touch } = saver;
   const [problem, setProblem] = useState(page.current.problem ?? null);
   const showProblem = useCallback(
@@ -167,17 +144,17 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
       const asked = all.slice(0, i).findLast((u) => u.role === "user");
       const frame = (asked?.canvas?.snapshot && page.current.frames[asked.canvas.snapshot]) || IDENTITY;
       try {
-        addToCanvas(ex, actions, frame, m.id, { title: retitle, problem: showProblem });
+        addToCanvas(ex, actions, frame, m.id, showProblem);
       } catch (e) {
         ex.setToast({ message: `Couldn't draw the tutor's reply: ${(e as Error).message}`, closable: true });
       }
       // Notes speak for themselves; a reply that's only words (or an error) opens the chat.
       if (!chatOpenNow.current) {
-        if (actions.some((a) => !("title" in a))) setUnread((n) => n + 1);
+        if (actions.length) setUnread((n) => n + 1);
         else setChatOpen(true);
       }
     });
-  }, [conv.data, ready, touch, retitle, showProblem]);
+  }, [conv.data, ready, touch, showProblem]);
 
   const send = async (kind: "help" | "chat", text = ""): Promise<boolean> => {
     const ex = excalidraw.current;
@@ -208,41 +185,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
 
   return (
     <div className="canvas-board" style={courseStyle(course)}>
-      {!session && (
-        <header className="canvas-head">
-          <Link to="/canvas" className="text-button canvas-back">
-            All canvases
-          </Link>
-          <input
-            className="canvas-title"
-            value={title}
-            maxLength={200}
-            aria-label="Name of this canvas"
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={() => (title.trim() && title.trim() !== canvas.title ? retitle(title) : setTitle(title.trim() || canvas.title))}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-          <p className="session-meta">
-            {course && <span className="course-code">{course.code}</span>}
-            {spent > 0 && <span>${spent.toFixed(2)} so far</span>}
-            {saver.error && <span className="problem">Not saved: {saver.error}</span>}
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Delete this canvas"
-              onClick={() => {
-                if (confirm("Delete this canvas and its conversation with the tutor?")) {
-                  saver.cancel();
-                  remove.mutate(canvas.id, { onSuccess: () => navigate("/canvas", { replace: true }) });
-                }
-              }}
-            >
-              <TrashIcon />
-            </button>
-          </p>
-        </header>
-      )}
-      {session && saver.error && <p className="problem canvas-save-problem">Not saved: {saver.error}</p>}
+      {saver.error && <p className="problem canvas-save-problem">Not saved: {saver.error}</p>}
       <div className={chatOpen ? "canvas-body chat-open" : "canvas-body"} style={chatSize.style}>
         <div className="canvas-stage">
           {problem && <ProblemCard markdown={problem} />}
@@ -269,7 +212,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
               saver.record(elements, appState, files);
             }}
             theme="dark"
-            name={title}
+            name={session.title}
             aiEnabled={false}
             UIOptions={{
               canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: false },
@@ -298,17 +241,15 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                 >
                   Chat{unread > 0 && <span className="canvas-unread">{unread}</span>}
                 </button>
-                {session && (
-                  <button
-                    type="button"
-                    className="outline-button canvas-close"
-                    aria-label="Close the canvas"
-                    title="Back to the chat (your work is saved)"
-                    onClick={session.onClose}
-                  >
-                    <CloseIcon />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="outline-button canvas-close"
+                  aria-label="Close the canvas"
+                  title="Back to the chat (your work is saved)"
+                  onClick={session.onClose}
+                >
+                  <CloseIcon />
+                </button>
               </div>
             )}
           >
@@ -330,7 +271,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
           <aside className="canvas-chat" aria-label="Chat with the tutor">
             <ChatResizer size={chatSize.size} setSize={chatSize.setSize} />
             <header className="canvas-chat-head">
-              <h3>{session?.title ?? "Tutor"}</h3>
+              <h3>{session.title}</h3>
               <button type="button" className="icon-button" aria-label="Close the chat" onClick={() => setChatOpen(false)}>
                 <CloseIcon />
               </button>
@@ -343,7 +284,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                 <>
                   {!busy && messages.length > 0 && (
                     <div className="quick-replies" aria-label="Quick replies">
-                      {(session?.quickReplies ?? QUICK_REPLIES).map((q) => (
+                      {session.quickReplies.map((q) => (
                         <button key={q.label} type="button" className="chip" onClick={() => void send("chat", q.text)}>
                           {q.label}
                         </button>
@@ -351,11 +292,10 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                     </div>
                   )}
                   <Composer
-                    placeholder={session?.placeholder ?? "Ask about your work…"}
+                    placeholder={session.placeholder}
                     label="Your message"
                     busy={busy}
                     onSend={(text, _photos, done) => void send("chat", text).then((ok) => ok && done())}
-                    voiceContext={session?.title ?? title}
                   />
                 </>
               )}
@@ -407,12 +347,9 @@ function addToCanvas(
   actions: Action[],
   frame: Frame,
   messageId: number,
-  on: { title: (title: string) => void; problem: (markdown: string) => void },
+  showProblem: (markdown: string) => void,
 ) {
-  for (const a of actions) {
-    if ("title" in a) on.title(a.title);
-    if ("problem" in a) on.problem(a.problem);
-  }
+  for (const a of actions) if ("problem" in a) showProblem(a.problem);
   const { elements: added, files } = draw(actions, frame, messageId);
   if (!added.length) return;
   if (files.length) ex.addFiles(files); // a sketch's image, before the element that shows it
@@ -439,7 +376,6 @@ function useAutosave(canvas: CanvasData, page: RefObject<PageState>) {
   const timer = useRef<number | undefined>(undefined);
   const reported = useRef<Reported | null>(null);
   const listening = useRef(true); // off from the moment the board starts to unmount
-  const cancelled = useRef(false); // the canvas was deleted
   const last = useRef("");
   const stateVersion = useRef(0);
   const savedFiles = useRef(new Set(canvas.files.map((f) => f.id)));
@@ -449,7 +385,7 @@ function useAutosave(canvas: CanvasData, page: RefObject<PageState>) {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     const now = reported.current;
-    if (!now || cancelled.current) return;
+    if (!now) return;
     for (const [id, file] of Object.entries(now.files)) {
       if (savedFiles.current.has(id)) continue;
       savedFiles.current.add(id);
@@ -493,10 +429,6 @@ function useAutosave(canvas: CanvasData, page: RefObject<PageState>) {
     stateVersion.current += 1;
     schedule();
   }, [schedule]);
-  const cancel = useCallback(() => {
-    cancelled.current = true;
-    window.clearTimeout(timer.current);
-  }, []);
 
   // Layout cleanups run parent first, so this stops listening before Excalidraw unmounts.
   useLayoutEffect(() => {
@@ -517,7 +449,7 @@ function useAutosave(canvas: CanvasData, page: RefObject<PageState>) {
     };
   }, [flush]);
 
-  return { record, touch, flush, cancel, error };
+  return { record, touch, flush, error };
 }
 
 function keepLast<T>(record: Record<string, T>, n: number): Record<string, T> {

@@ -1,7 +1,7 @@
-"""Whiteboards shared with the tutor: the Canvas tab's, each with its own conversation, and the one a Tutor
-session opens beside its chat. The page owns the drawing (an Excalidraw scene, saved as you go); asking the
-tutor sends a snapshot of it with the message, and the tutor's reply says what to add to it (agent/runner.py,
-"The shared canvas")."""
+"""The whiteboard a Tutor session opens beside its chat, shared with the tutor. The page owns the drawing (an
+Excalidraw scene, saved as you go); asking the tutor sends a snapshot of it with the message, and the tutor's
+reply says what to add to it (agent/runner.py, "The shared canvas"). Deleting the session deletes its canvas
+(api_agent.py)."""
 
 from __future__ import annotations
 
@@ -9,31 +9,20 @@ import asyncio
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .agent.prompts import HELP_TEXT
 from .agent.schemas import ConversationOut
 from .api import SessionDep
 from .api_agent import _assistant, _conversation, _photos, _require_agent
-from .canvases import MAX_FILE_BYTES, CanvasFileError, file_path, list_files, remove_all, save_file
-from .models import Canvas, Conversation, Course
+from .canvases import MAX_FILE_BYTES, CanvasFileError, file_path, list_files, save_file
+from .models import Canvas, Conversation
 
 router = APIRouter(prefix="/api/canvases")
 sessions = APIRouter(prefix="/api/conversations")
-
-
-class CanvasSummary(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    title: str
-    course_id: str | None
-    conversation_id: int | None
-    created_at: datetime
-    updated_at: datetime
 
 
 class CanvasFileOut(BaseModel):
@@ -41,7 +30,13 @@ class CanvasFileOut(BaseModel):
     mime_type: str
 
 
-class CanvasOut(CanvasSummary):
+class CanvasOut(BaseModel):
+    id: int
+    title: str
+    course_id: str | None
+    conversation_id: int | None
+    created_at: datetime
+    updated_at: datetime
     scene: dict[str, Any]
     state: dict[str, Any]
     files: list[CanvasFileOut]  # fetch each from /api/canvases/<id>/files/<file id>
@@ -60,16 +55,11 @@ def _canvas(s: SessionDep, canvas_id: int) -> Canvas:
 
 def _out(request: Request, canvas: Canvas) -> CanvasOut:
     files = [CanvasFileOut(id=f.id, mime_type=f.mime_type) for f in list_files(_root(request), canvas.id)]
-    return CanvasOut(**CanvasSummary.model_validate(canvas).model_dump(), scene=canvas.scene or {},
-                     state=canvas.state or {}, files=files)  # fmt: skip
-
-
-@router.get("", response_model=list[CanvasSummary])
-def list_canvases(s: SessionDep, limit: int = 100) -> Any:
-    """The Canvas tab's canvases. A Tutor session's canvas opens from its session."""
-    own = select(Canvas).outerjoin(Conversation, Canvas.conversation_id == Conversation.id)
-    own = own.where((Canvas.conversation_id.is_(None)) | (Conversation.mode == "canvas"))
-    return s.scalars(own.order_by(Canvas.updated_at.desc()).limit(limit)).all()
+    return CanvasOut(
+        id=canvas.id, title=canvas.title, course_id=canvas.course_id, conversation_id=canvas.conversation_id,
+        created_at=canvas.created_at, updated_at=canvas.updated_at, scene=canvas.scene or {}, state=canvas.state or {},
+        files=files,
+    )
 
 
 @sessions.post("/{conv_id}/canvas", response_model=CanvasOut)
@@ -86,40 +76,6 @@ def session_canvas(conv_id: int, request: Request, s: SessionDep) -> Any:
         s.add(canvas)
         s.commit()
     return _out(request, canvas)
-
-
-class NewCanvas(BaseModel):
-    title: str = Field("Untitled problem", min_length=1, max_length=200)
-    course_id: str | None = None
-
-
-@router.post("", response_model=CanvasOut, status_code=201)
-def create_canvas(body: NewCanvas, request: Request, s: SessionDep) -> Any:
-    if body.course_id is not None and s.get(Course, body.course_id) is None:
-        raise HTTPException(422, f"no course {body.course_id!r}")
-    now = _assistant(request).now()
-    canvas = Canvas(title=body.title.strip(), course_id=body.course_id, scene={}, state={}, created_at=now,
-                    updated_at=now)  # fmt: skip
-    s.add(canvas)
-    s.commit()
-    return _out(request, canvas)
-
-
-@router.get("/{canvas_id}", response_model=CanvasOut)
-def get_canvas(canvas_id: int, request: Request, s: SessionDep) -> Any:
-    return _out(request, _canvas(s, canvas_id))
-
-
-class CanvasPatch(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-
-
-@router.patch("/{canvas_id}", response_model=CanvasSummary)
-def rename_canvas(canvas_id: int, body: CanvasPatch, s: SessionDep) -> Any:
-    canvas = _canvas(s, canvas_id)
-    canvas.title = body.title.strip()
-    s.commit()
-    return canvas
 
 
 class Scene(BaseModel):
@@ -165,22 +121,6 @@ def get_file(canvas_id: int, file_id: str, request: Request) -> FileResponse:
     return FileResponse(path, media_type=mime, headers=headers)
 
 
-@router.delete("/{canvas_id}", status_code=204)
-async def delete_canvas(canvas_id: int, request: Request) -> Response:
-    """Deletes a canvas, and its conversation if it's the canvas's own (a Tutor session stays)."""
-    with request.app.state.Session.begin() as s:
-        canvas = _canvas(s, canvas_id)
-        conv = s.get(Conversation, canvas.conversation_id) if canvas.conversation_id is not None else None
-        s.delete(canvas)
-        conv_id = conv.id if conv is not None and conv.mode == "canvas" else None
-        if conv_id is not None:
-            s.delete(conv)
-    await asyncio.to_thread(remove_all, _root(request), canvas_id)
-    if conv_id is not None:
-        await _assistant(request).client.reset(f"chat:{conv_id}")
-    return Response(status_code=204)
-
-
 class Snapshot(BaseModel):
     """The picture of the canvas sent with a message: an upload, its size, and how much of it a note takes."""
 
@@ -191,37 +131,29 @@ class Snapshot(BaseModel):
 
 
 class CanvasAsk(BaseModel):
-    kind: Literal["setup", "help", "chat"]
+    kind: Literal["help", "chat"]
     text: str = Field("", max_length=8000)
-    photos: list[str] = Field(default_factory=list, max_length=4)  # setup: photos of the problem
     snapshot: Snapshot | None = None
 
 
 @router.post("/{canvas_id}/ask", response_model=ConversationOut, status_code=202)
 def ask(canvas_id: int, body: CanvasAsk, request: Request, s: SessionDep) -> Any:
-    """Ask the tutor from the canvas: set up the problem, press Help, or chat. Starts its conversation the
-    first time."""
+    """Ask the tutor from a session's canvas: press Help, or chat. It goes into the session."""
     assistant = _require_agent(request)
     canvas = _canvas(s, canvas_id)
-    text = body.text.strip() or (HELP_TEXT if body.kind == "help" else "Here's the problem." if body.photos else "")
+    if canvas.conversation_id is None or s.get(Conversation, canvas.conversation_id) is None:
+        raise HTTPException(409, "this canvas isn't a Tutor session's")
+    text = body.text.strip() or (HELP_TEXT if body.kind == "help" else "")
     if not text:
         raise HTTPException(422, "say what you'd like help with")
-    photos = _photos(request, body.photos + ([body.snapshot.id] if body.snapshot else []))
+    photos = _photos(request, [body.snapshot.id] if body.snapshot else [])
     meta: dict[str, Any] = {"kind": body.kind}
     if body.snapshot:
         meta |= {"snapshot": body.snapshot.id, "size": [body.snapshot.width, body.snapshot.height],
                  "note": list(body.snapshot.note)}  # fmt: skip
-    conv_id = canvas.conversation_id
-    if conv_id is not None and s.get(Conversation, conv_id) is None:
-        conv_id = None  # deleted from elsewhere: start over
     try:
-        if conv_id is None:
-            conv_id = assistant.start_conversation(text, None, canvas.course_id, "canvas", photos, meta)
-            canvas.conversation_id = conv_id
-            s.commit()
-        else:
-            assistant.add_message(conv_id, text, photos, meta)
+        assistant.add_message(canvas.conversation_id, text, photos, meta)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     s.expire_all()
-    return _conversation(s, conv_id)
+    return _conversation(s, canvas.conversation_id)

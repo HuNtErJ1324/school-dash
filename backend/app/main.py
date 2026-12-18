@@ -22,7 +22,6 @@ from .api_agent import router as agent_router
 from .api_canvas import router as canvas_router
 from .api_canvas import sessions as session_canvas_router
 from .api_library import router as library_router
-from .api_voice import router as voice_router
 from .config import Settings, load_config
 from .cookies import CookieStore
 from .courses import sync_config_courses
@@ -34,10 +33,9 @@ from .scheduler import Scheduler
 from .sources import build_sources, cookie_logins
 from .sources.base import SourceContext
 from .sync import run_source
-from .voice import HexClient, SpeechClient
 
 USER_AGENT = "school-dashboard/0.1 (personal, self-hosted)"
-mimetypes.add_type("font/woff2", ".woff2")  # the Canvas tab's fonts; slim images and Windows don't know it
+mimetypes.add_type("font/woff2", ".woff2")  # the canvas's fonts; slim images and Windows don't know it
 
 
 class WebApp(StaticFiles):
@@ -81,11 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for p in problems:
             logging.getLogger(__name__).warning("source %s not started: %s", p.name, p.error)
 
-        hex_socket = settings.hex_socket
-        async with (
-            httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as http,
-            httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=str(hex_socket)) if hex_socket else None) as hex_http,
-        ):
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as http:
             ctx = SourceContext(tz=ZoneInfo(config.timezone), http=http)
             scheduler = Scheduler(sources, lambda source: run_source(source, ctx, Session, live))
             canvas = next((s.config for s in sources if s.type == "canvas"), None)
@@ -106,8 +100,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.library = library
             app.state.library_sync = library_sync
             app.state.assistant = assistant
-            hex_client = HexClient(hex_socket, config.voice, hex_http) if hex_socket else None
-            app.state.speech = SpeechClient(settings.speech_url, config.voice, http, hex_client)
             app.state.background = set()
             app.state.uploads_dir = settings.data_dir / "uploads"
             app.state.canvases_dir = settings.data_dir / "canvases"
@@ -131,7 +123,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(canvas_router)
     app.include_router(session_canvas_router)
     app.include_router(library_router)
-    app.include_router(voice_router)
     if settings.static_dir and settings.static_dir.is_dir():
         app.mount("/", WebApp(directory=settings.static_dir, html=True), name="web")
     return app

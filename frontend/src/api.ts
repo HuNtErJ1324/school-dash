@@ -182,13 +182,6 @@ export interface AgentStatus {
   spent_this_month: number;
 }
 
-/** What voice can do now: take dictation (stt, Hex or Whisper) and read replies in Kokoro's voice (tts). */
-export interface VoiceStatus {
-  stt: boolean;
-  tts: boolean; // otherwise the browser's own voice reads them
-  problem: string | null;
-}
-
 /** A library document (doc_id, with pages) or a web page (url). */
 export interface Resource {
   title: string;
@@ -257,7 +250,7 @@ export interface Message {
   status: JobStatus;
   text: string;
   photos: string[]; // ids of attached photos: photoUrl(id)
-  canvas: CanvasMessage | null; // sent from the Canvas tab
+  canvas: CanvasMessage | null; // sent from a session's canvas
   error: string | null;
   model: string | null; // an answer's: the "provider/model" that wrote it
   cost: number | null;
@@ -269,7 +262,7 @@ export interface CanvasMessage {
   snapshot?: string; // the upload id of the canvas picture sent with it
 }
 
-export type CanvasAskKind = "setup" | "help" | "chat";
+export type CanvasAskKind = "help" | "chat";
 
 export interface Photo {
   id: string;
@@ -288,7 +281,7 @@ export interface Conversation {
   title: string;
   item_id: number | null; // the item it's about
   course_id: string | null;
-  mode: TutorMode | "canvas"; // canvas: a Canvas tab whiteboard's conversation
+  mode: TutorMode;
   model: string | null; // "provider/model" it answers with
   canvas_id: number | null; // the canvas a Tutor session opened beside its chat
   created_at: string;
@@ -341,17 +334,14 @@ export interface Library {
 
 export type UploadKind = "textbook" | "notes" | "assignment" | "slides" | "reading" | "other";
 
-/** A Canvas tab whiteboard (backend/app/api_canvas.py). */
-export interface CanvasSummary {
+/** A Tutor session's whiteboard (backend/app/api_canvas.py). */
+export interface CanvasData {
   id: number;
   title: string;
   course_id: string | null;
   conversation_id: number | null;
   created_at: string;
   updated_at: string;
-}
-
-export interface CanvasData extends CanvasSummary {
   scene: { elements?: unknown[]; appState?: Record<string, unknown> };
   state: Record<string, unknown>; // the page's own bookkeeping (canvas/CanvasBoard.tsx)
   files: { id: string; mime_type: string }[]; // canvasFileUrl(canvas id, file id)
@@ -460,42 +450,12 @@ export const api = {
   },
   deleteConversation: (id: number) => request<void>("DELETE", `/api/conversations/${id}`),
 
-  voice: () => request<VoiceStatus>("GET", "/api/voice"),
-  /** What was said in a recording. `context` (the course, the topic) helps it spell the course's terms. */
-  transcribe: (audio: Blob, context = "") => {
-    const form = new FormData();
-    const ext =
-      audio.type.includes("wav") ? "wav"
-      : audio.type.includes("mp4") ? "m4a"
-      : audio.type.includes("ogg") ? "ogg"
-      : "webm"; // prettier-ignore
-    form.set("file", audio, `speech.${ext}`);
-    form.set("context", context.slice(0, 500));
-    return request<{ text: string }>("POST", "/api/voice/transcribe", { body: form });
-  },
-  /** `text` read aloud, as MP3. */
-  speak: async (text: string, signal?: AbortSignal): Promise<Blob> => {
-    const res = await fetch("/api/voice/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-      signal,
-    });
-    if (!res.ok) throw new HttpError(await problem(res, `Reading aloud failed with HTTP ${res.status}`), res.status);
-    return res.blob();
-  },
-
-  canvases: () => request<CanvasSummary[]>("GET", "/api/canvases"),
-  canvas: (id: number) => request<CanvasData>("GET", `/api/canvases/${id}`),
   /** A Tutor session's canvas, made the first time. */
   sessionCanvas: (conversationId: number) => request<CanvasData>("POST", `/api/conversations/${conversationId}/canvas`),
-  createCanvas: (body: { title?: string; course_id: string | null }) => request<CanvasData>("POST", "/api/canvases", { body }),
-  renameCanvas: (id: number, title: string) => request<CanvasSummary>("PATCH", `/api/canvases/${id}`, { body: { title } }),
   saveCanvasScene: (id: number, body: { elements: unknown[]; appState: Record<string, unknown>; state: Record<string, unknown> }) =>
     request<void>("PUT", `/api/canvases/${id}/scene`, { body }),
   saveCanvasFile: (id: number, fileId: string, blob: Blob) => request<unknown>("PUT", canvasFileUrl(id, fileId), { body: blob }),
-  deleteCanvas: (id: number) => request<void>("DELETE", `/api/canvases/${id}`),
-  askCanvas: (id: number, body: { kind: CanvasAskKind; text?: string; photos?: string[]; snapshot?: CanvasSnapshot }) =>
+  askCanvas: (id: number, body: { kind: CanvasAskKind; text?: string; snapshot?: CanvasSnapshot }) =>
     request<Conversation>("POST", `/api/canvases/${id}/ask`, { body }),
 
   library: () => request<Library>("GET", "/api/library"),

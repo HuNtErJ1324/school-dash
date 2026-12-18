@@ -2016,7 +2016,7 @@ a.week-block:hover {
   overflow-y: auto;
 }
 
-/* Full screen: a modal dialog, so it's in the top layer, over everything (a brief's dialog, the canvas page). */
+/* Full screen: a modal dialog, so it's in the top layer, over everything (a brief's dialog, a session's canvas). */
 .viz-full {
   width: 100%;
   height: 100%;
@@ -2114,54 +2114,6 @@ a.week-block:hover {
 .composer-tools.stacked .composer-photo {
   width: 34px;
   height: 31px;
-}
-
-/* Voice, beside Send: the mic is the color of "now" while it listens, and pulses while it writes down what you
-   said; reading aloud, when it's on, is the tutor's color. */
-.mic-recording,
-.mic-recording:hover {
-  color: var(--bg);
-  background: var(--love);
-}
-
-.mic-hearing,
-.msg-speak.loading {
-  animation: voice-busy 1s ease-in-out infinite alternate;
-}
-
-.mic:disabled {
-  cursor: progress;
-}
-
-@keyframes voice-busy {
-  to {
-    opacity: 0.35;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mic-hearing,
-  .msg-speak.loading {
-    animation: none;
-  }
-}
-
-.read-aloud[aria-pressed="true"],
-.msg-speak[aria-pressed="true"] {
-  color: var(--foam);
-}
-
-.composer-problem {
-  flex-basis: 100%;
-  font-size: 0.8125rem;
-}
-
-/* Read aloud: in the reply's top corner, with its words flowing around it. */
-.msg-speak {
-  float: right;
-  width: 26px;
-  height: 26px;
-  margin: -5px -8px 2px 8px;
 }
 
 /* Photos waiting to be sent: thumbnails above the box, each with a remove button. */
@@ -2855,50 +2807,6 @@ a.week-block:hover {
 
 /* ---- Canvas ------------------------------------------------------------ */
 
-/* An open canvas fills the window below the masthead (useFillHeight sets its height), so the page doesn't scroll. */
-#root:has(.canvas-page.open) {
-  padding-bottom: 16px;
-}
-
-.canvas-page {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  align-items: start;
-  gap: 16px;
-}
-
-.canvas-page.open {
-  align-items: stretch;
-}
-
-.canvas-page .canvas-list {
-  position: static;
-  max-height: 100%;
-}
-
-.canvas-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-}
-
-.canvas-new {
-  padding: 20px 24px 24px;
-}
-
-.canvas-new .field-help {
-  margin: 0 0 12px;
-}
-
-.canvas-blank {
-  margin-top: 12px;
-  padding: 0;
-}
-
 .canvas-message {
   padding: 20px 24px;
 }
@@ -2909,47 +2817,6 @@ a.week-block:hover {
   flex-direction: column;
   min-height: 0;
   border-top: 3px solid var(--edge, transparent);
-}
-
-.canvas-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.canvas-head .session-meta {
-  margin: 0;
-}
-
-.canvas-back {
-  display: none;
-  padding: 0;
-}
-
-.canvas-title {
-  flex: 1 1 220px;
-  min-width: 0;
-  padding: 3px 6px;
-  font: 400 1.125rem/1.3 var(--font-display);
-  letter-spacing: 0.03em;
-  color: var(--rose);
-  background: none;
-  border: 1px solid transparent;
-}
-
-.canvas-title:hover {
-  border-color: var(--border);
-}
-
-.canvas-title:focus-visible,
-.canvas-title:focus {
-  outline: none;
-  border-color: var(--rose);
-  box-shadow: none;
-  background: var(--bg);
 }
 
 .canvas-body {
@@ -3183,26 +3050,6 @@ html:has(.session-canvas) {
 }
 
 @media (max-width: 760px) {
-  .canvas-page {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .canvas-page .canvas-list {
-    order: 2;
-  }
-
-  .canvas-page.open .canvas-list {
-    display: none;
-  }
-
-  .canvas-back {
-    display: inline-block;
-  }
-
-  .canvas-new {
-    padding: 16px;
-  }
-
   /* The chat slides over the bottom of the canvas instead of squeezing it. */
   .canvas-body.chat-open {
     grid-template-columns: minmax(0, 1fr);

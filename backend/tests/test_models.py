@@ -160,10 +160,13 @@ def test_pictures_go_to_a_model_that_can_see_them(client):
     assert conv["model"] == AMPERSAND and done["messages"][1]["model"] == CLAUDE  # Ampersand can't see photos
     assert "attach_image" in client.fake.asked[-1][1]
 
-    # The Canvas tab is all pictures, so its chats start on the plans pick.
-    canvas = client.post("/api/canvases", json={"course_id": "cse410"}).json()
-    canvas_conv = client.post(f"/api/canvases/{canvas['id']}/ask", json={"kind": "setup", "text": "HW 3 #2"}).json()
-    assert canvas_conv["model"] == CLAUDE
+    # So does Help from the session's canvas, which sends a snapshot of it; the session stays on Ampersand.
+    canvas = client.post(f"/api/conversations/{conv['id']}/canvas").json()
+    shot = client.post("/api/uploads", files={"file": ("canvas.png", png(), "image/png")}).json()
+    snapshot = {"id": shot["id"], "width": shot["width"], "height": shot["height"], "note": [26, 9]}
+    assert client.post(f"/api/canvases/{canvas['id']}/ask", json={"kind": "help", "snapshot": snapshot}).status_code == 202
+    done = done_after(client, conv["id"], 4)
+    assert done["model"] == AMPERSAND and done["messages"][3]["model"] == CLAUDE
 
 
 # -- the runner's Ampersand side, against a stand-in for Ampersand's API ------------------------------------------

@@ -311,14 +311,10 @@ class Assistant:
         self, text: str, item_id: int | None, course_id: str | None = None, mode: str = "ask",
         photos: list[str] | None = None, canvas: dict[str, Any] | None = None, model: str | None = None,
     ) -> int:  # fmt: skip
-        """Start a conversation on `model`: the tutor pick by default, or the plans pick for the Canvas tab when the
-        tutor pick can't see (a canvas is all pictures)."""
+        """Start a conversation on `model`, the tutor pick by default."""
         if model is not None and find(self.config.agent, model) is None:
             raise ValueError(f"{model!r} isn't one of the models in config.yaml")
-        if model is None:
-            model = self.picks.tutor
-            if mode == "canvas" and find(self.config.agent, model).text_only:
-                model = self.picks.agent
+        model = model or self.picks.tutor
         now = self.now()
         with self.Session.begin() as s:
             if item_id is not None and course_id is None:
@@ -399,11 +395,8 @@ class Assistant:
                                              history=prompts.transcript(before), catch_up=prompts.handover(gap, False))  # fmt: skip
                 else:
                     text = prompts.handover(gap, first) + last.text
-                    if conv.mode == "canvas":
-                        prompt = prompts.canvas_prompt(text, last.canvas or {}, last.photos or [], first, code)
-                    elif last.canvas:  # a Tutor session, from the canvas beside it
-                        prompt = prompts.session_canvas_prompt(text, last.canvas, last.photos or [], item, self.tz,
-                                                               first, conv.mode, code)  # fmt: skip
+                    if last.canvas:  # from the session's canvas, open beside its chat
+                        prompt = prompts.session_canvas_prompt(text, last.canvas, item, self.tz, first, conv.mode, code)
                     else:
                         prompt = prompts.chat_prompt(text, item, self.tz, first=first, mode=conv.mode, course=code)
                         prompt = prompts.with_photos(prompt, last.photos or [])

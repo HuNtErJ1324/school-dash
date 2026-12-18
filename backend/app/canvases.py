@@ -1,4 +1,4 @@
-"""Images on the Canvas tab's whiteboards: a photo of the problem, the tutor's problem card, anything pasted in.
+"""Images on Tutor sessions' canvases: the tutor's sketches, and anything pasted in.
 
 Excalidraw keeps a scene's images apart from its elements, as files keyed by an id it picks (a hash of the
 content). They're saved here under data/canvases/<canvas id>/<file id>.<ext>, so the scene in the database

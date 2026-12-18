@@ -48,7 +48,7 @@ const MODES: { mode: TutorMode; label: string; blurb: string; placeholder: strin
   },
 ];
 const MODE = Object.fromEntries(MODES.map((m) => [m.mode, m])) as Record<TutorMode, (typeof MODES)[number]>;
-const modeLabel = (mode: Conversation["mode"]) => (mode === "canvas" ? "Canvas" : (MODE[mode]?.label ?? "Ask"));
+const modeLabel = (mode: Conversation["mode"]) => MODE[mode]?.label ?? "Ask";
 
 /**
  * One-tap ways to tell the tutor where you are, so it knows whether to support you or push you
@@ -92,9 +92,7 @@ function Sessions({ current }: { current: number | null }) {
   const inQuarter = useCourses();
   const now = useNow(60_000);
   const ids = new Set((inQuarter.data ?? []).map((c) => c.id));
-  const list = (sessions.data ?? []).filter(
-    (c) => c.mode !== "canvas" && (!c.course_id || ids.has(c.course_id) || c.id === current), // canvas sessions live on their canvases
-  );
+  const list = (sessions.data ?? []).filter((c) => !c.course_id || ids.has(c.course_id) || c.id === current);
   return (
     <aside className="tutor-sessions" aria-label="Sessions">
       <Link to="/tutor" className={current === null ? "pill-button new-session" : "outline-button new-session"}>
@@ -241,7 +239,6 @@ function NewSession() {
           placeholder={MODE[mode].placeholder}
           busy={ask.isPending}
           onSend={start}
-          voiceContext={[courses.data?.find((c) => c.id === courseId)?.code, focus?.title].filter(Boolean).join(" · ")}
           autoFocus={window.matchMedia("(min-width: 761px)").matches} // not on phones: it would open the keyboard
           photos
         />
@@ -317,7 +314,7 @@ function Session({ id, canvas }: { id: number; canvas: boolean }) {
           />
         </Suspense>
       ) : (
-        <SessionChat conversation={c} voiceContext={course ? `${course.code} · ${c.title}` : c.title} />
+        <SessionChat conversation={c} />
       )}
       {/* Below the reply box, so scrolling to it shows the whole last message above the pinned box. */}
       <div ref={end} />
@@ -356,7 +353,7 @@ function SessionModel({ conversation: c }: { conversation: Conversation }) {
 }
 
 /** A session's chat, when its canvas isn't open. */
-function SessionChat({ conversation: c, voiceContext }: { conversation: Conversation; voiceContext: string }) {
+function SessionChat({ conversation: c }: { conversation: Conversation }) {
   const agent = useAgent();
   const ask = useAsk();
   const id = c.id;
@@ -390,7 +387,6 @@ function SessionChat({ conversation: c, voiceContext }: { conversation: Conversa
               busy={answering || ask.isPending}
               onSend={(text, photos, done) => ask.mutate({ id, text, photos }, { onSuccess: done })}
               photos
-              voiceContext={voiceContext}
               tools={
                 <button
                   type="button"

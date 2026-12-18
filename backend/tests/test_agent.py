@@ -68,7 +68,8 @@ def test_workspace_has_instructions_tools_and_models(workspace):
     assert "- Say so when they get it." in agents and "did I say so plainly, then raise the bar," in agents
     # Once they've shown what they came for, a summary and no more questions.
     assert "- Stop when they've got it." in agents and "sum up and stop asking?" in agents
-    # The canvas protocol the Canvas tab draws from (frontend/src/canvas/annotate.ts).
+    # The canvas protocol a session's canvas draws from (frontend/src/canvas/annotate.ts), and no Canvas tab.
+    assert "Canvas tab" not in agents and "[Canvas: Setup]" not in agents and "names a Canvas" not in agents
     assert "### The shared canvas" in agents and '"point_to": [x, y]' in agents and '{"circle": [x, y' in agents
     # More than boxed notes: marks on the work itself, bare writing and sketches, each drawn by annotate.ts.
     for action in ('{"mark": "check", "at"', '{"highlight": [x, y', '{"line": [[x, y]', '{"arrow": [[x, y]', '{"text": "',
@@ -584,9 +585,11 @@ def png(width: int = 40, height: int = 30, color: str = "white") -> bytes:
 
 
 def test_canvases_keep_their_drawing_and_images(client):
-    c = client.post("/api/canvases", json={"title": "HW 3 #2", "course_id": "cse410"}).json()
-    assert c["title"] == "HW 3 #2" and c["scene"] == {} and c["files"] == [] and c["conversation_id"] is None
-    assert client.post("/api/canvases", json={"course_id": "nope"}).status_code == 422
+    client.fake.script = lambda thread, prompt: AgentReply(text="ok")
+    conv = client.post("/api/conversations", json={"text": "HW 3 #2", "course_id": "cse410"}).json()
+    url = f"/api/conversations/{conv['id']}/canvas"
+    c = client.post(url).json()
+    assert c["title"] == "HW 3 #2" and c["scene"] == {} and c["files"] == [] and c["conversation_id"] == conv["id"]
 
     stroke = {"id": "a1", "type": "freedraw", "x": 10, "y": 20, "points": [[0, 0], [5, 5]]}
     scene = {"elements": [stroke], "appState": {"viewBackgroundColor": "#ffffff"}, "state": {"applied": [7]}}
@@ -594,7 +597,7 @@ def test_canvases_keep_their_drawing_and_images(client):
     image = png()
     r = client.put(f"/api/canvases/{c['id']}/files/f-1", content=image, headers={"Content-Type": "image/png"})
     assert r.status_code == 201 and r.json() == {"id": "f-1", "mime_type": "image/png"}
-    back = client.get(f"/api/canvases/{c['id']}").json()
+    back = client.post(url).json()
     assert back["scene"] == {"elements": [stroke], "appState": {"viewBackgroundColor": "#ffffff"}}
     assert back["state"] == {"applied": [7]} and back["files"] == [{"id": "f-1", "mime_type": "image/png"}]
     got = client.get(f"/api/canvases/{c['id']}/files/f-1")
@@ -611,44 +614,30 @@ def test_canvases_keep_their_drawing_and_images(client):
     assert client.put(f"/api/canvases/{c['id']}/files/s", content=svg, headers={"Content-Type": "image/svg+xml"}).status_code == 201
     assert "sandbox" in client.get(f"/api/canvases/{c['id']}/files/s").headers["content-security-policy"]
 
-    assert client.patch(f"/api/canvases/{c['id']}", json={"title": "Tally charts"}).json()["title"] == "Tally charts"
-    assert [x["title"] for x in client.get("/api/canvases").json()] == ["Tally charts"]
-    assert client.delete(f"/api/canvases/{c['id']}").status_code == 204
-    assert client.get(f"/api/canvases/{c['id']}").status_code == 404
-    assert not (client.app.state.canvases_dir / str(c["id"])).exists()
 
+def test_canvas_tab_chats_become_tutor_sessions(client):
+    """The Canvas tab is gone. Its chats show up as Tutor sessions and open their canvases from there; a canvas
+    that never had a chat can't be asked from."""
+    from app.migrate import upgrade
+    from app.models import Canvas, Conversation
 
-def test_tutoring_on_a_canvas(client):
-    c = client.post("/api/canvases", json={"course_id": "cse410"}).json()
-    url = f"/api/canvases/{c['id']}/ask"
-    assert client.post(url, json={"kind": "chat", "text": "  "}).status_code == 422
-
-    client.fake.script = lambda thread, prompt: AgentReply(text='Found it.\n```canvas\n[{"problem": "Count the dogs."}]\n```')
-    conv = client.post(url, json={"kind": "setup", "text": "HW 3 problem 2"}).json()
-    assert conv["mode"] == "canvas"
-    done = wait(client, f"/api/conversations/{conv['id']}", lambda x: x["messages"][-1]["status"] != "running")
-    assert done["messages"][-1]["text"].startswith("Found it.")
-    setup = client.fake.asked[0][1]
-    assert setup.startswith("[Tutoring session: Canvas (course CSE 410)]\nWe're working one problem together")
-    assert setup.endswith("\n\n[Canvas: Setup] HW 3 problem 2")
-    assert client.get(f"/api/canvases/{c['id']}").json()["conversation_id"] == conv["id"]
-
-    snap = client.post("/api/uploads", files={"file": ("canvas.png", png(1200, 800), "image/png")}).json()
-    snapshot = {"id": snap["id"], "width": 1200, "height": 800, "note": [260, 90]}
-    again = client.post(url, json={"kind": "help", "snapshot": snapshot}).json()
-    assert again["id"] == conv["id"]  # the same conversation, not a new one
-    done = wait(client, f"/api/conversations/{conv['id']}", lambda x: len(x["messages"]) == 4 and x["messages"][-1]["status"] != "running")
-    help_msg = done["messages"][2]
-    assert help_msg["text"] == "Help" and help_msg["photos"] == [snap["id"]]
-    assert help_msg["canvas"] == {"kind": "help", "snapshot": snap["id"], "size": [1200, 800], "note": [260, 90]}
-    assert client.fake.asked[1][1] == (
-        "[Canvas: Help]\n[Snapshot of the canvas, 1200×800 px; a note takes about 260×90 px of it. Look before "
-        f'replying: await attach_image("uploads/{snap["id"]}.jpg")]'
-    )
-
-    # Canvas sessions live on the Canvas tab; deleting the canvas deletes its conversation too.
-    client.delete(f"/api/canvases/{c['id']}")
-    assert client.get(f"/api/conversations/{conv['id']}").status_code == 404
+    client.fake.script = lambda thread, prompt: AgentReply(text="ok")
+    conv = client.post("/api/conversations", json={"text": "HW 3 problem 2", "course_id": "cse410"}).json()
+    wait(client, f"/api/conversations/{conv['id']}", lambda x: x["messages"][-1]["status"] != "running")
+    canvas = client.post(f"/api/conversations/{conv['id']}/canvas").json()
+    now = datetime.now(timezone.utc)
+    with client.app.state.Session.begin() as s:
+        s.get(Conversation, conv["id"]).mode = "canvas"  # as the Canvas tab left it
+        blank = Canvas(title="Blank", scene={}, state={}, created_at=now, updated_at=now)  # never asked from
+        s.add(blank)
+        s.flush()
+        blank_id = blank.id
+    upgrade(client.app.state.Session.kw["bind"])
+    listed = client.get("/api/conversations").json()
+    assert [(c["id"], c["mode"], c["canvas_id"]) for c in listed] == [(conv["id"], "ask", canvas["id"])]
+    assert client.post(f"/api/conversations/{conv['id']}/canvas").json()["id"] == canvas["id"]
+    assert client.post(f"/api/canvases/{blank_id}/ask", json={"kind": "help"}).status_code == 409
+    assert client.post(f"/api/canvases/{canvas['id']}/ask", json={"kind": "setup", "text": "x"}).status_code == 422
 
 
 def test_a_tutor_session_can_open_a_canvas(client):
@@ -665,7 +654,6 @@ def test_a_tutor_session_can_open_a_canvas(client):
     assert canvas["state"] == {"applied": [done["messages"][1]["id"]]}
     assert client.get(f"/api/conversations/{conv['id']}").json()["canvas_id"] == canvas["id"]
     assert [c["canvas_id"] for c in client.get("/api/conversations").json()] == [canvas["id"]]
-    assert client.get("/api/canvases").json() == []  # the Canvas tab lists its own canvases only
 
     # Help from it goes into the session, which keeps its mode; the prompt says the canvas is open.
     snap = client.post("/api/uploads", files={"file": ("canvas.png", png(600, 400), "image/png")}).json()
@@ -681,11 +669,9 @@ def test_a_tutor_session_can_open_a_canvas(client):
     wait(client, f"/api/conversations/{conv['id']}", lambda c: len(c["messages"]) == 6 and c["messages"][-1]["status"] != "running")
     assert client.fake.asked[-1][1] == "Is this right?\n\n[Sent with the session's canvas open beside the chat.]\n[It's empty so far.]"
 
-    # Deleting the canvas keeps the session; deleting the session takes its canvas along.
-    assert client.delete(f"/api/canvases/{canvas['id']}").status_code == 204
-    assert client.get(f"/api/conversations/{conv['id']}").status_code == 200
-    canvas = client.post(url).json()
+    # Deleting the session takes its canvas along.
     client.put(f"/api/canvases/{canvas['id']}/files/f", content=png(), headers={"Content-Type": "image/png"})
     assert client.delete(f"/api/conversations/{conv['id']}").status_code == 204
-    assert client.get(f"/api/canvases/{canvas['id']}").status_code == 404
+    assert client.get(f"/api/canvases/{canvas['id']}/files/f").status_code == 404
+    assert client.put(f"/api/canvases/{canvas['id']}/scene", json={"elements": []}).status_code == 404
     assert not (client.app.state.canvases_dir / str(canvas["id"])).exists()

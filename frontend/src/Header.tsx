@@ -8,7 +8,7 @@ import { useQuarter } from "./quarter";
 import { Link } from "./router";
 import { ago, longDate } from "./time";
 
-export type Page = "board" | "tutor" | "canvas";
+export type Page = "board" | "tutor";
 
 export function Header({ page, editing, onToggleEditing }: {
   page: Page;
@@ -29,9 +29,6 @@ export function Header({ page, editing, onToggleEditing }: {
         </Link>
         <Link to="/tutor" aria-current={page === "tutor" ? "page" : undefined}>
           Tutor
-        </Link>
-        <Link to="/canvas" aria-current={page === "canvas" ? "page" : undefined}>
-          Canvas
         </Link>
       </nav>
       <div className="masthead-actions">

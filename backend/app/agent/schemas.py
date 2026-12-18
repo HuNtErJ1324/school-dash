@@ -71,7 +71,7 @@ class MessageOut(BaseModel):
     status: str
     text: str
     photos: list[str] = Field(default_factory=list)  # ids: /api/uploads/<id>
-    canvas: dict[str, Any] | None = None  # from the Canvas tab: {"kind", "snapshot", "size", "note"}
+    canvas: dict[str, Any] | None = None  # from the session's canvas: {"kind", "snapshot", "size", "note"}
     error: str | None
     model: str | None = None  # an answer's: the "provider/model" that wrote it
     cost: float | None
