@@ -424,6 +424,7 @@ a {
   align-items: center;
   gap: 8px 10px;
   max-width: 100%;
+  min-width: 0;
 }
 
 /* A grid, not a flex row, so the status's column can shrink away: the actions' narrowest is then just
@@ -460,6 +461,35 @@ a {
   color: var(--love);
 }
 
+.models-toggle {
+  flex: none;
+}
+
+.models-menu {
+  display: grid;
+  gap: 12px;
+  width: min(320px, calc(100vw - 40px));
+  padding: 14px;
+  font-size: 0.8125rem;
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+}
+
+.models-menu label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.models-menu p {
+  margin: 0;
+}
+
+.models-menu [role="status"] {
+  color: var(--foam);
+}
+
+.models-menu select,
 .tutor-model select {
   min-width: 0;
   padding: 6px 10px;
@@ -1864,14 +1894,19 @@ a.week-block:hover {
 
 /* The agent's markdown: compact, readable at widget widths. */
 .md {
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
-.md > :first-child {
+.md > :first-child,
+.md blockquote > :first-child,
+.md li > :first-child {
   margin-top: 0;
 }
 
-.md > :last-child {
+.md > :last-child,
+.md blockquote > :last-child,
+.md li > :last-child {
   margin-bottom: 0;
 }
 
@@ -1881,14 +1916,14 @@ a.week-block:hover {
 .md pre,
 .md table,
 .md blockquote {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 
 .md h1,
 .md h2,
 .md h3,
 .md h4 {
-  margin: 16px 0 6px;
+  margin: 20px 0 8px;
   font-family: var(--font-display);
   font-size: 1.0625rem;
   font-weight: 400;
@@ -1906,11 +1941,46 @@ a.week-block:hover {
 
 .md ul,
 .md ol {
-  padding-left: 1.3em;
+  padding-left: 1.4em;
+}
+
+/* Discs, not the circles browsers give a list nested in another list, which every chat message is. */
+.md ul {
+  list-style-type: disc;
+}
+
+.md li ul {
+  list-style-type: circle;
+}
+
+.md li::marker {
+  color: var(--rose);
+}
+
+.md ol > li::marker {
+  color: var(--subtle);
 }
 
 .md li + li {
-  margin-top: 3px;
+  margin-top: 6px;
+}
+
+/* A list item's paragraphs (a list with blank lines between items) and the lists inside it. */
+.md li > p,
+.md li > ul,
+.md li > ol {
+  margin: 0 0 6px;
+}
+
+/* Short math and the punctuation touching it, kept on one line (Markdown.tsx). */
+.md .nobr {
+  white-space: nowrap;
+}
+
+.md hr {
+  margin: 18px 0;
+  border: 0;
+  border-top: 1px dashed var(--border-bright);
 }
 
 .md a {
@@ -1951,17 +2021,22 @@ a.week-block:hover {
   color: var(--text);
 }
 
+/* Mostly a definition or a theorem quoted from the book: set off on a panel, as legible as the rest. */
 .md blockquote {
-  padding-left: 12px;
-  border-left: 3px solid var(--border-bright);
-  color: var(--subtle);
+  padding: 8px 12px;
+  background: var(--bg-raised);
+  border-left: 3px solid var(--pine);
 }
 
 .md em {
   color: var(--gold);
 }
 
+/* A wide table scrolls by itself instead of squeezing its columns to a letter each on a phone. */
 .md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   font-size: 0.875rem;
 }
@@ -1975,7 +2050,23 @@ a.week-block:hover {
 
 /* The agent's interactive diagrams (agent/Viz.tsx): as wide as the message, as tall as their page. */
 .viz {
+  margin: 0 0 12px;
+}
+
+/* The figure is a popover (Viz.tsx) that shows inline until it's lifted to full screen: undo what browsers give a
+   popover that isn't open, which hides it. */
+.viz[popover]:not(:popover-open) {
+  position: static;
+  inset: auto;
+  display: block;
+  width: auto;
+  height: auto;
   margin: 0 0 10px;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+  border: 0;
 }
 
 .viz > iframe {
@@ -1987,13 +2078,19 @@ a.week-block:hover {
   background: var(--bg-raised);
 }
 
+/* What went wrong takes the room on the left; the buttons sit on the right, and on a narrow chat they wrap below. */
 .viz figcaption {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
   margin-top: 4px;
   font-size: 0.8125rem;
+}
+
+.viz figcaption .problem {
+  flex: 1 1 14em;
 }
 
 .viz figcaption .text-button {
@@ -2016,36 +2113,43 @@ a.week-block:hover {
   overflow-y: auto;
 }
 
-/* Full screen: a modal dialog, so it's in the top layer, over everything (a brief's dialog, a session's canvas). */
-.viz-full {
+/* Full screen: the same figure in the top layer, over everything (a brief's dialog, a session's canvas). The page
+   under it holds still, and its scrollbar doesn't show down the side. */
+html:has(.viz:popover-open) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.viz:popover-open {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   max-width: none;
   max-height: none;
   margin: 0;
   padding: 0;
-  border: 0;
+  overflow: hidden;
   color: var(--text);
   background: var(--bg);
+  border: 0;
 }
 
-.viz-full[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.viz-full .icon-button {
-  justify-self: end;
-  margin: 6px;
-}
-
-.viz-full iframe {
-  display: block;
+.viz:popover-open > iframe {
+  flex: 1;
+  box-sizing: border-box;
   width: 100%;
-  height: 100%;
+  min-height: 0;
+  max-height: none;
   border: 0;
   border-top: 1px solid var(--border);
-  background: var(--bg-raised);
+}
+
+.viz:popover-open figcaption {
+  order: -1;
+  align-items: center;
+  margin: 0;
+  padding: 4px 6px 4px 12px;
 }
 
 .chat {
@@ -2062,7 +2166,8 @@ a.week-block:hover {
   list-style: none;
 }
 
-.msg p {
+/* Your message, "Thinking", an error, the model's name: not the paragraphs of a reply, which keep their spacing. */
+.msg > p {
   margin: 0;
 }
 
@@ -2080,7 +2185,7 @@ a.week-block:hover {
 
 .msg-assistant {
   min-width: 0;
-  padding: 10px 13px;
+  padding: 12px clamp(12px, 3vw, 18px);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 2px 12px 12px 12px;
@@ -2664,8 +2769,18 @@ a.week-block:hover {
 
 .modes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (min-width: 761px) and (max-width: 1100px), (max-width: 710px) {
+  .modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mode-card:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .mode-card {
@@ -2781,6 +2896,45 @@ a.week-block:hover {
   white-space: normal;
 }
 
+/* Your own words with their math drawn (MathText.tsx): your messages, your sent answers, the live preview.
+   Line breaks you typed are kept, so a displayed equation gets only a little room of its own. */
+.math-text .katex-display {
+  margin: 0.3em 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* A reply box's math, drawn as you type: appears once there's math in the box. Above the chat's box, which is
+   pinned to the bottom of the screen and grows upward; below a question card's boxes. */
+.math-preview {
+  display: block;
+  flex-basis: 100%;
+  min-width: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 6px 10px 8px;
+  background: var(--bg-inset);
+  border: 1px dashed var(--border);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.math-preview::before {
+  content: "Preview";
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card-reading .math-preview {
+  margin-top: 6px;
+}
+
 @media (max-width: 760px) {
   .tutor {
     grid-template-columns: minmax(0, 1fr);
@@ -2803,6 +2957,839 @@ a.week-block:hover {
   .session-back {
     display: inline-block;
   }
+}
+
+/* ---- Question cards and roadmaps (agent/Cards.tsx) -------------------- */
+
+.card-reply {
+  display: grid;
+  gap: 12px;
+}
+
+/* A question from the tutor: the tutor's foam down its side, like its ink on the canvas. */
+.check-card,
+.roadmap {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--foam);
+}
+
+.check-closed {
+  opacity: 0.75;
+}
+
+.check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.check-label {
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  letter-spacing: 0.04em;
+  color: var(--foam);
+}
+
+.check-ideas,
+.roadmap-goal {
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.check-choices {
+  display: grid;
+  gap: 6px;
+}
+
+.check-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.check-choice:hover:not(:disabled) {
+  border-color: var(--border-bright);
+}
+
+.check-choice[aria-checked="true"] {
+  background: var(--bg-inset);
+  border-color: var(--rose);
+}
+
+.check-choice:disabled {
+  cursor: default;
+}
+
+.check-sent .check-choice:not([aria-checked="true"]),
+.check-closed .check-choice {
+  color: var(--subtle);
+}
+
+.check-letter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-size: 0.8125rem;
+  color: var(--subtle);
+  border: 1px solid var(--border-bright);
+}
+
+.check-choice[aria-checked="true"] .check-letter {
+  color: var(--bg);
+  background: var(--rose);
+  border-color: var(--rose);
+}
+
+.check-choice .md {
+  flex: 1;
+  min-width: 0;
+}
+
+.check-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.check-field textarea,
+.card-reading textarea,
+.roadmap-change textarea {
+  width: 100%;
+  padding: 7px 10px;
+  resize: vertical;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.check-card .field-label,
+.card-reading .field-label {
+  font-size: 0.8125rem;
+}
+
+/* How sure: unset until touched, so an untouched slider doesn't read as a 50% guess. */
+.check-confidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.check-confidence input {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--foam);
+}
+
+.check-confidence.unset input {
+  opacity: 0.45;
+}
+
+.check-confidence output {
+  min-width: 9.5em;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.check-confidence.unset output {
+  color: var(--muted);
+}
+
+.check-said {
+  display: grid;
+  gap: 2px;
+}
+
+.check-said p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.check-card .check-sure,
+.roadmap .check-sure {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.card-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.card-reading {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.card-reading summary {
+  color: var(--iris);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  padding: 5px 0;
+}
+
+.roadmap {
+  border-left-color: var(--iris);
+}
+
+.roadmap .check-label {
+  color: var(--iris);
+}
+
+.roadmap-known {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--subtle);
+}
+
+.roadmap-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.roadmap-steps li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 3px 0 9px 32px;
+  counter-increment: step;
+}
+
+.roadmap-steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: 2px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font-size: 0.75rem;
+  color: var(--subtle);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-bright);
+}
+
+.roadmap-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 23px;
+  bottom: -1px;
+  left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.roadmap-detail {
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.roadmap-steps .roadmap-done::before {
+  content: "✓";
+  color: var(--foam);
+  border-color: var(--foam);
+}
+
+.roadmap-steps .roadmap-now::before {
+  color: var(--bg);
+  background: var(--iris);
+  border-color: var(--iris);
+}
+
+.roadmap-now .roadmap-title {
+  color: var(--iris);
+}
+
+.roadmap-done .roadmap-title,
+.roadmap-later .roadmap-title {
+  color: var(--subtle);
+}
+
+.roadmap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.roadmap-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.roadmap-change textarea {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+.msg-answers {
+  white-space: normal;
+}
+
+.answers-sent {
+  display: grid;
+  gap: 2px;
+}
+
+.answers-sent p {
+  margin: 0;
+}
+
+.answers-note {
+  color: var(--subtle);
+  white-space: pre-wrap;
+}
+
+/* ---- Short checks from the board, tutor and concept map ----------------- */
+
+.quick-check {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.quick-check .text-button {
+  padding: 0;
+  font-size: inherit;
+}
+
+.sheet-body > .quick-check {
+  margin-bottom: 16px;
+}
+
+.library-doc-meta .quick-check {
+  margin-left: 12px;
+}
+
+.grade-details .quick-check {
+  display: flex;
+  font-size: 0.8125rem;
+  margin-top: 2px;
+}
+
+.review-queue {
+  background: var(--bg);
+  border-left: 3px solid var(--foam);
+  padding: 12px 16px;
+  font-size: 0.875rem;
+}
+
+.new-session-panel .review-queue {
+  margin-bottom: 22px;
+}
+
+.review-queue header,
+.review-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.review-queue header {
+  color: var(--subtle);
+  align-items: baseline;
+  font-size: 0.8125rem;
+}
+
+.review-queue h3 {
+  font: 400 1rem/1.5 var(--font-display);
+  color: var(--foam);
+  margin: 0;
+}
+
+.review-row {
+  padding-top: 8px;
+}
+
+.review-row + .review-row {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.review-reason,
+.review-date {
+  font-size: 0.8125rem;
+  color: var(--subtle);
+}
+
+.review-date {
+  margin: 0;
+}
+
+.review-date time,
+.course-review {
+  color: var(--foam);
+}
+
+.review-row .quick-check {
+  margin-left: auto;
+}
+
+.review-queue.compact {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+}
+
+.review-queue.compact .review-row {
+  gap: 2px 10px;
+  margin: 0;
+  padding-top: 3px;
+  border: none;
+}
+
+/* ---- Concept map (tutor/ConceptMap.tsx) --------------------------------- */
+
+/* What each status means, everywhere an idea shows: foam for shown (the tutor's color), gold for taught, love
+   for shaky. Each also has its own mark (✓ ○ !), so the color is never the only sign. */
+.idea-shown {
+  --idea: var(--foam);
+}
+
+.idea-taught {
+  --idea: var(--gold);
+}
+
+.idea-shaky {
+  --idea: var(--love);
+}
+
+.idea-mark {
+  font-weight: 700;
+  color: var(--idea);
+}
+
+.map-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 2px;
+  color: var(--subtle);
+  text-decoration: none;
+}
+
+.map-link[aria-current="page"] {
+  color: var(--rose);
+}
+
+.concept-map {
+  display: grid;
+  gap: 14px;
+}
+
+.map-head {
+  display: grid;
+  gap: 6px;
+}
+
+.map-head .field-help {
+  max-width: 72ch;
+  margin: 0;
+}
+
+.map-courses .chip {
+  text-decoration: none;
+}
+
+.map-courses .chip[aria-current="page"] {
+  background: color-mix(in oklab, var(--edge, var(--rose)) 22%, var(--bg-inset));
+  border-color: var(--edge, var(--rose));
+}
+
+.map-empty {
+  padding-bottom: 24px;
+}
+
+.map-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.map-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.map-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.idea-miss {
+  color: var(--love);
+}
+
+.map-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+}
+
+.segmented button {
+  padding: 3px 12px;
+  font-size: 0.875rem;
+  color: var(--subtle);
+  background: var(--bg);
+  border: 0;
+  cursor: pointer;
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+
+.segmented button[aria-pressed="true"] {
+  color: var(--rose);
+  background: var(--bg-inset);
+}
+
+/* The graph scrolls inside its own frame, so a wide map never widens the page. */
+.map-scroll {
+  max-height: 70dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.map-canvas {
+  position: relative;
+  margin: 0 auto;
+}
+
+.map-canvas svg {
+  position: absolute;
+  inset: 0;
+}
+
+.map-edge {
+  fill: none;
+  stroke: var(--border-bright);
+  stroke-width: 1.5;
+}
+
+.map-edge.lit {
+  stroke: var(--rose);
+  stroke-width: 2;
+}
+
+.map-node {
+  position: absolute;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 3px 8px;
+  overflow: hidden;
+  padding: 8px 10px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  text-align: left;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--idea);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.map-node:hover {
+  border-color: var(--border-bright);
+  border-left-color: var(--idea);
+}
+
+.map-node[aria-pressed="true"] {
+  background: var(--bg-inset);
+  border-color: var(--rose);
+  border-left-color: var(--idea);
+}
+
+.map-node-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.map-node:has(.map-node-tags) .map-node-title {
+  -webkit-line-clamp: 3;
+}
+
+.map-node-tags {
+  display: flex;
+  grid-column: 2;
+  gap: 4px;
+}
+
+.map-tag {
+  padding: 0 5px;
+  font-size: 0.6875rem;
+  color: var(--subtle);
+  white-space: nowrap;
+  border: 1px solid var(--border-bright);
+}
+
+.map-tag.miss {
+  color: var(--love);
+  border-color: var(--love);
+}
+
+.idea-list {
+  display: grid;
+  gap: 16px;
+}
+
+.idea-list section {
+  display: grid;
+  gap: 6px;
+}
+
+.idea-list h3 {
+  margin: 0;
+}
+
+.idea-list h3 .quiet {
+  font-family: var(--font-body);
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+}
+
+.idea-list ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.idea-list li {
+  display: grid;
+  gap: 6px;
+}
+
+.idea-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-list input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--rose);
+}
+
+.idea-row {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--idea, var(--border));
+  cursor: pointer;
+}
+
+.idea-row:hover,
+.idea-list li.open .idea-row {
+  border-color: var(--rose);
+  border-left-color: var(--idea, var(--rose));
+}
+
+.idea-detail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--idea);
+}
+
+.idea-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+
+.idea-detail-head h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.idea-badge {
+  display: inline-flex;
+  gap: 5px;
+  padding: 1px 8px;
+  font-size: 0.8125rem;
+  color: var(--idea);
+  white-space: nowrap;
+  border: 1px solid var(--idea);
+}
+
+.idea-covered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.idea-links {
+  display: grid;
+  gap: 6px;
+}
+
+.idea-links p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.idea-chip {
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  border-left: 2px solid var(--idea);
+}
+
+.idea-tests ol {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.idea-tests li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 3px 8px;
+  font-size: 0.8125rem;
+  border-left: 2px solid var(--border);
+}
+
+.idea-tests li.miss {
+  border-left-color: var(--love);
+}
+
+.test-result.right {
+  color: var(--foam);
+}
+
+.test-result.wrong {
+  color: var(--love);
+}
+
+.test-kind,
+.test-note {
+  color: var(--subtle);
+}
+
+.test-note {
+  flex-basis: 100%;
+}
+
+.idea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tutor-field .idea-actions {
+  margin-top: 10px;
+}
+
+.idea-chips {
+  max-height: 13lh;
+  overflow-y: auto;
+}
+
+.idea-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.idea-status select {
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.idea-remove {
+  margin-left: auto;
+  color: var(--love);
+}
+
+/* What you've chosen to practice, and starting on it: in view at the bottom, like a session's reply box. */
+.practice-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0 16px;
+  background: var(--bg-raised);
+  border-top: 1px solid var(--border);
+}
+
+.practice-bar .problem {
+  flex-basis: 100%;
 }
 
 /* ---- Canvas ------------------------------------------------------------ */

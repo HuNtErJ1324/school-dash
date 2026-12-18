@@ -1,6 +1,7 @@
 import type { CategoryGrade, CourseGrades, GradedItem } from "../api";
 import { courseStyle } from "../courses";
 import { useGrades } from "../hooks";
+import { QuickCheck } from "../tutor/Review";
 import { points } from "./parts";
 
 export interface GradesOptions {
@@ -131,6 +132,13 @@ function GradedRow({ item, category, weighted }: { item: GradedItem; category: s
             {category ?? "No category"}
             {item.dropped && ", dropped"}
           </span>
+        )}
+        {item.points !== null && item.score < item.points && (
+          <QuickCheck
+            start={{ itemId: item.id }}
+            label="Try a similar problem"
+            text={`Give me a new problem on the ideas behind ${item.title}. Ask me what I found difficult if you need more context.`}
+          />
         )}
       </td>
       <td className="num">

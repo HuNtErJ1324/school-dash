@@ -19,10 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..models import Course, Document
+from ..models import Conversation, Course, Document
 from .extract import extract
 
 
@@ -135,6 +135,8 @@ class Library:
             for rel in (doc.path, doc.text_path):
                 if rel:
                     self.file(rel).unlink(missing_ok=True)
+            # SQLite may reuse a deleted upload's id. A later model switch must never read its replacement.
+            s.execute(update(Conversation).where(Conversation.document_id == doc.id).values(document_id=None))
             s.delete(doc)
 
     def write_index(self, tz: ZoneInfo) -> None:

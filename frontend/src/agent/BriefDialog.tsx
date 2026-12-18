@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { useTimezone } from "../hooks";
 import { clock, shortDay } from "../time";
+import { QuickCheck } from "../tutor/Review";
 import { CloseIcon } from "../ui/icons";
 import { Chat } from "./Chat";
 import { useAgent, useItemBrief, useWriteBrief } from "./hooks";
@@ -36,6 +37,12 @@ export function BriefDialog({ itemId, title, withBrief = true, onClose }: {
         </button>
       </header>
       <div className="sheet-body">
+        <QuickCheck
+          start={{ itemId }}
+          text={`Quiz me on the key ideas for ${title}. Use a fresh example before showing any explanation.`}
+          label={withBrief ? "Check my understanding first" : "Quiz me on this"}
+          className="outline-button"
+        />
         {withBrief && <BriefBody itemId={itemId} />}
         <section className={withBrief ? "sheet-section" : undefined}>
           {withBrief && <h3 className="group-label">Ask about it</h3>}

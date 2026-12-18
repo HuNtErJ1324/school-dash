@@ -13,7 +13,7 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchO
 export function App() {
   const [editing, setEditing] = useState(false);
   const path = usePath();
-  const tutor = /^\/tutor(?:\/(\d+)(\/canvas)?)?\/?$/.exec(path);
+  const tutor = /^\/tutor(?:\/(\d+)(\/canvas)?|\/map(?:\/([\w-]+))?)?\/?$/.exec(path);
   const page: Page = tutor ? "tutor" : "board";
   return (
     <QueryClientProvider client={client}>
@@ -22,7 +22,11 @@ export function App() {
         <QuarterNotice />
         <LoginNotice />
         {tutor ? (
-          <TutorPage conversationId={tutor[1] ? Number(tutor[1]) : null} canvas={Boolean(tutor[1] && tutor[2])} />
+          <TutorPage
+            conversationId={tutor[1] ? Number(tutor[1]) : null}
+            canvas={Boolean(tutor[1] && tutor[2])}
+            map={/^\/tutor\/map/.test(path) ? { course: tutor[3] ?? null } : null}
+          />
         ) : (
           <Board editing={editing} />
         )}

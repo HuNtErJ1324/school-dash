@@ -8,6 +8,7 @@ import { courseStyle } from "../courses";
 import { useCourses, useTimezone } from "../hooks";
 import { useQuarter } from "../quarter";
 import { clock } from "../time";
+import { QuickCheck, ReviewQueue } from "../tutor/Review";
 import { CheckIcon, RefreshIcon } from "../ui/icons";
 import { Popover } from "../ui/Popover";
 
@@ -38,6 +39,7 @@ export function PlanWidget({ options }: { options: PlanOptions }) {
 
   return (
     <div className="plan">
+      <ReviewQueue compact />
       {running && (
         <p className="working">
           {plan ? "Making a new plan" : "Planning your day"}: checking what's due and reading the course materials. This
@@ -126,6 +128,13 @@ function TaskRow({ plan, index, task, course, showSteps }: {
             <button type="button" className="text-button task-brief" onClick={() => setBrief(true)}>
               Brief
             </button>
+          )}
+          {(task.item_id !== null || course) && (
+            <QuickCheck
+              start={{ courseId: course?.id, itemId: task.item_id }}
+              text={`Check my understanding of this task with a new example. ${task.title}`}
+              label={task.done ? "Test my recall" : "Check prerequisites"}
+            />
           )}
         </p>
         {task.why && <p className="task-why">{task.why}</p>}

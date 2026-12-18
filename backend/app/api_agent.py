@@ -9,15 +9,16 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from .agent.jobs import Assistant
-from .agent.schemas import BriefOut, ConversationOut, PlanOut
+from .agent.review import next_review
+from .agent.schemas import Answers, BriefOut, ConceptOut, ConversationOut, PlanOut
 from .api import SessionDep
 from .canvases import remove_all as remove_canvas_files
-from .models import Brief, Canvas, Conversation, Course, Plan
+from .models import Brief, Canvas, Concept, Conversation, Course, Plan
 from .uploads import MAX_BYTES, PhotoError, photo_path, save_photo
 
 router = APIRouter(prefix="/api")
@@ -33,6 +34,7 @@ class ModelChoice(BaseModel):
     text_only: bool  # chats only: can't read the library, see photos or save plans (Ampersand)
     available: bool  # has its key or login
     problem: str | None  # what to set up when it isn't available
+    fallback: str | None  # if this model is currently served by the subscription backup
 
 
 class AgentStatus(BaseModel):
@@ -147,9 +149,16 @@ def write_brief(item_id: int, request: Request, s: SessionDep) -> Any:
 
 
 class Ask(BaseModel):
-    text: str = Field(min_length=1, max_length=8000)
+    text: str = Field("", max_length=8000)  # may be empty beside answers
     item_id: int | None = None  # asked from an item's menu, or the exam a review session is for
     photos: list[str] = Field(default_factory=list, max_length=4)  # ids from POST /api/uploads
+    answers: Answers | None = None  # to the question cards in one of the tutor's messages
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Ask:
+        if not self.text.strip() and self.answers is None:
+            raise ValueError("the message is empty")
+        return self
 
 
 def _photos(request: Request, ids: list[str]) -> list[str]:
@@ -186,15 +195,18 @@ def get_photo(photo_id: str, request: Request) -> FileResponse:
 
 class StartConversation(Ask):
     course_id: str | None = None
-    mode: Literal["ask", "explain", "quiz", "review"] = "ask"  # tutoring modes (agent/prompts.py)
+    document_id: int | None = None
+    mode: Literal["ask", "explain", "practice", "review", "quiz"] = "ask"  # tutoring modes (agent/prompts.py)
     model: str | None = None  # "provider/model" from the model menu; the tutor pick if None
+    concept_ids: list[int] = Field(default_factory=list, max_length=20)  # ideas from the map to practice
 
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def list_conversations(s: SessionDep, limit: int = 50) -> Any:
     rows = s.scalars(select(Conversation).order_by(Conversation.updated_at.desc()).limit(limit)).all()
     return [ConversationOut(id=c.id, title=c.title, item_id=c.item_id, course_id=c.course_id, mode=c.mode,
-                            model=c.model, canvas_id=c.canvas_id, created_at=c.created_at, updated_at=c.updated_at)
+                            model=c.model, canvas_id=c.canvas_id, concept_ids=c.concept_ids or [],
+                            created_at=c.created_at, updated_at=c.updated_at)
             for c in rows]  # fmt: skip
 
 
@@ -216,10 +228,13 @@ def get_conversation(conv_id: int, s: SessionDep) -> Any:
 def start_conversation(body: StartConversation, request: Request, s: SessionDep) -> Any:
     if body.course_id is not None and s.get(Course, body.course_id) is None:
         raise HTTPException(422, f"no course {body.course_id!r}")
+    if not body.text.strip():
+        raise HTTPException(422, "say what the session is about")
     photos = _photos(request, body.photos)
     try:
         conv_id = _require_agent(request).start_conversation(
-            body.text.strip(), body.item_id, body.course_id, body.mode, photos, model=body.model
+            body.text.strip(), body.item_id, body.course_id, body.mode, photos, model=body.model,
+            concept_ids=body.concept_ids, document_id=body.document_id,
         )  # fmt: skip
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -245,11 +260,13 @@ def patch_conversation(conv_id: int, body: ConversationPatch, request: Request, 
 def send_message(conv_id: int, body: Ask, request: Request, s: SessionDep) -> Any:
     photos = _photos(request, body.photos)
     try:
-        _require_agent(request).add_message(conv_id, body.text.strip(), photos)
+        _require_agent(request).add_message(conv_id, body.text.strip(), photos, answers=body.answers)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     return _conversation(s, conv_id)
 
 
@@ -261,7 +278,65 @@ async def delete_conversation(conv_id: int, request: Request) -> None:
         canvas = s.scalars(select(Canvas).where(Canvas.conversation_id == conv_id)).first()
         if canvas is not None:
             s.delete(canvas)
+        # Keep the learning history, but remove links to a chat id SQLite could reuse.
+        for idea in s.scalars(select(Concept)):
+            if idea.conversation_id == conv_id:
+                idea.conversation_id = None
+            if any(e.get("session") == conv_id for e in idea.evidence):
+                idea.evidence = [{**e, "session": None} if e.get("session") == conv_id else e for e in idea.evidence]
         s.delete(conv)
     if canvas is not None:
         await asyncio.to_thread(remove_canvas_files, request.app.state.canvases_dir, canvas.id)
     await _assistant(request).client.reset(f"chat:{conv_id}")
+
+
+# -- the concept map: what the tutor has taught and what you've shown (agent/runner.py, "The concept map") -------
+
+
+def _concept_out(c: Concept, assistant: Assistant) -> ConceptOut:
+    return ConceptOut.model_validate({**vars(c), "review": next_review(c, assistant.tz)})
+
+
+@router.get("/concepts", response_model=list[ConceptOut])
+def list_concepts(request: Request, s: SessionDep, course_id: str | None = None) -> Any:
+    """Every idea on the map, or one course's (`course_id=general` for those outside any course)."""
+    q = select(Concept).order_by(Concept.course_id, Concept.id)
+    if course_id == "general":
+        q = q.where(Concept.course_id.is_(None))
+    elif course_id is not None:
+        q = q.where(Concept.course_id == course_id)
+    return [_concept_out(c, _assistant(request)) for c in s.scalars(q)]
+
+
+class ConceptPatch(BaseModel):
+    status: Literal["taught", "shown", "shaky"]  # your own call: the tutor reads it next time
+
+
+@router.patch("/concepts/{concept_id}", response_model=ConceptOut)
+def patch_concept(concept_id: int, body: ConceptPatch, request: Request) -> Any:
+    with request.app.state.Session.begin() as s:
+        concept = s.get(Concept, concept_id)
+        if concept is None:
+            raise HTTPException(404, f"no idea {concept_id} on the map")
+        concept.status = body.status
+        concept.updated_at = _assistant(request).now()
+        return _concept_out(concept, _assistant(request))
+
+
+@router.delete("/concepts/{concept_id}", status_code=204)
+def delete_concept(concept_id: int, request: Request) -> None:
+    """Takes an idea off the map, and out of what the ideas built on it require."""
+    with request.app.state.Session.begin() as s:
+        concept = s.get(Concept, concept_id)
+        if concept is None:
+            raise HTTPException(404, f"no idea {concept_id} on the map")
+        same_course = Concept.course_id.is_(None) if concept.course_id is None else Concept.course_id == concept.course_id
+        for other in s.scalars(select(Concept).where(same_course, Concept.id != concept.id)):
+            if concept.key in other.requires:
+                other.requires = [k for k in other.requires if k != concept.key]
+        # SQLite may reuse the id. Never focus an old session on the replacement idea.
+        for conv in s.scalars(select(Conversation).where(Conversation.course_id == concept.course_id,
+                                                        Conversation.concept_ids.is_not(None))):
+            if concept_id in (conv.concept_ids or []):
+                conv.concept_ids = [i for i in conv.concept_ids if i != concept_id] or None
+        s.delete(concept)

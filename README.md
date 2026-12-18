@@ -79,7 +79,7 @@ The `agent` container runs prime-agent, an agent harness, with its own persisten
 home (sessions and memory), a workspace with instructions (`AGENTS.md`) and helpers
 (`school.py`), a read-only snapshot of the dashboard's database, and the course library,
 read-only. It gets the Claude API key (and a ChatGPT sign-in and an Ampersand key, if you give it
-them) and nothing else: no cookies, no `.env`. The dashboard asks it for three things:
+them). It has no access to your cookies or `.env` file.
 
 - **Today's plan**, every morning at `planner.time` and whenever you press **Plan again** (where
   you can add a note: "only two hours today"). Two to six concrete tasks sized to the hours you
@@ -90,13 +90,28 @@ them) and nothing else: no cookies, no `.env`. The dashboard asks it for three t
   to read first (with pages), a plan of attack with time estimates, what to watch out for, and
   what to ask in office hours.
 - **Questions**, in the **Ask** widget, or about one item from its menu.
-- **Tutoring**, on the **Tutor** page (`/tutor`): sessions for one course and, optionally, one exam or
-  assignment, in one of four modes: Ask, Explain (step by step, checking you follow), Quiz me (practice
-  questions one at a time, with feedback) and Exam review (what it covers, a plan, practice on weak spots).
-  Sessions are kept, so you can pick one up again later; math renders properly ($\LaTeX$). The camera
+- **Tutoring** on the **Tutor** page (`/tutor`) offers five modes. **Ask** answers a question.
+  **Explain** checks what you know and teaches in small steps. **Practice** gives you problems
+  with hints on request. **Quiz me** asks up to three questions from memory, one at a time.
+  **Exam review** checks what you can do and builds a plan around gaps.
+  You can start a check from a course, a plan task, a brief, a grade with points lost or a library
+  document with extracted text. On a question card, send an answer or just your thinking.
+  Optionally say how confident you are or add a question. Concept keys stay hidden until you answer.
+  The session recap uses the latest recorded check for each idea to show what you got right
+  alone, what took help and what to revisit. Sessions are saved and math renders in $\LaTeX$. The camera
   button attaches photos of your handwritten work (up to four a message; on a phone it offers the camera),
   and the agent looks at them and gives feedback on your work. Photos are stored upright, at most
   1600 px, without their metadata (no location), in `data/uploads/`.
+- **The concept map**, at `/tutor/map`: per course, the ideas you've worked on with the tutor, as short claims
+  with arrows from what each builds on. Each is *shown* (you used it on your own), *taught* (explained, not yet
+  used alone) or *shaky* (missed, or right for reasons that don't hold up), with every check's result and how
+  sure you were. A wrong answer at 70% confidence or higher is flagged as a confident miss.
+  Pick ideas to practice, ask for an explanation or override a status.
+- **Due for review** on Today's plan, Tutor and the map offers up to three ideas per course at a
+  time, starting with confident misses. A new idea, a miss or a guided answer comes back the next
+  day. Independent successes on distinct local days increase the gap to 1, 3, 7, 14 and then 30
+  days. These intervals are practical defaults. Repeating the same problem today, leaving a card
+  ungraded or a past result with unknown assistance can't increase the gap.
 - **Working a problem by hand**, on a Tutor session's canvas: an [Excalidraw](https://excalidraw.com) whiteboard
   you share with the tutor. The canvas button, above the camera in the reply box, opens it full screen with the
   session's chat beside it (`/tutor/<id>/canvas`; ✕ goes back). Write your work with a pen or stylus; **Help**
@@ -115,15 +130,21 @@ them) and nothing else: no cookies, no `.env`. The dashboard asks it for three t
   To offer the agent another library, add it to `VIZ` in `frontend/vite.config.ts` and to "Diagrams" in its
   instructions (`runner.py`).
 
-How it tutors follows TutorMoments ([Zhang et al., 2026](https://tutormoments.allen.ai/static/paper/tutormoments-preview.pdf)),
-which found that LLM tutors left to their defaults over-scaffold (do the student's thinking) and rarely
-push for rigor, and that spelling out the trade-off fixes most of it. So the agent's instructions put every
-reply on one dial: scaffold, lightest support first, when you're stuck or holding a misconception; push for
-rigor (why, a harder version, do it alone) when you're getting it right. It says plainly when an answer is
-right, and once you've shown you understand what you came for, it sums up the takeaway and stops asking.
-Explain sessions start from what you already know, quizzes get harder as you get them right, and exam reviews
-test you before explaining anything. In a session, **I'm stuck**, **Harder one** and **Let me try alone** tell it
-where you are in one tap. Briefs give a ready check and a work plan.
+### How the tutor gives feedback
+
+Try a step from memory before opening your notes. **Hint** asks for the smallest useful cue.
+**Similar example** asks for a worked example on a different problem so you can finish yours.
+The tutor is prompted to identify the first error, let you retry and then explain a correction
+if you still need it. **Wrap up** asks for a recap of what you did alone, where you needed help
+and what to try next.
+
+The design draws on [research on retrieval and spacing](https://www.nature.com/articles/s44159-022-00089-1),
+[the IES practice guide on worked examples and self-explanation](https://ies.ed.gov/ncee/WWC/Docs/PracticeGuide/20072004.pdf)
+and [TutorMoments](https://tutormoments.allen.ai/) on adapting support. Separating guided
+corrections from independent recall responds to [Bastani et al.'s study of performance with
+and without AI help](https://pmc.ncbi.nlm.nih.gov/articles/PMC12232635/). The short steps,
+question cards and map also draw on Eero Alvar's LearnHarness. The tutor judges answers and
+can make mistakes. The review dates are suggestions, and you can edit the map.
 
 Homework, labs, psets and other assignments get the same help as practice material: the tutor works
 through them with you, checks your answers and reasoning, and reviews and debugs your code. Its citations
@@ -136,31 +157,36 @@ if you give prime-agent a [Serper](https://serper.dev) key: run
 **Serper (web search)** and paste the key, then `/quit`. The key stays in prime-agent's own settings in
 `data/agent-home/`. The course library comes first.
 
-**When the Claude credits run out**, a ChatGPT Plus/Pro subscription can stand in (`agent.backup`, GPT-6.2
-Sol unless you pick another). Sign in once on the server's own desktop, since ChatGPT's sign-in returns to
+### Models and sign-in
+
+**[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)** is the default for
+new Ask and Tutor chats (`agent.tutor: openai-codex/gpt-6.3-astra`). Plans and briefs still default
+to Claude. **Models** in the header changes the two choices separately. Saved picks in
+`data/models.json` take precedence over config. Set `agent.tutor` to `""` to follow the plans
+model when there is no saved tutor pick. Existing sessions keep their model. Change it under
+the session title to hand the conversation so far to another model.
+
+**ChatGPT sign-in** is required for the default tutor. You can also choose another configured
+tutor in **Models**. Sign in once on the server's own desktop, since ChatGPT's sign-in returns to
 `localhost:1455` on the machine with the browser: run `PRIME_AGENT_CODING_AGENT_DIR=~/chatgpt-login
 prime-agent --no-session`, type `/login`, choose ChatGPT Plus/Pro, sign in, and `/quit`. Then copy the
 `openai-codex` entry of `~/chatgpt-login/auth.json` into `data/agent-home/.prime/agent/auth.json` (keep it
-mode 600) and delete `~/chatgpt-login`. From then on, when Claude says the account is out of credit, the backup
-answers in the same conversation, and Claude is tried again half an hour later. The subscription's usage
+mode 600) and delete `~/chatgpt-login`. When Claude runs out of credit, the configured backup
+(`agent.backup`, GPT-6.2 Sol by default) answers in the same conversation. Claude is tried again
+half an hour later. The subscription's usage
 limits apply, and its answers count as free in the month's total.
 
-**Picking a model.** The model name at the top right opens the Models menu. It has two picks: one for
-**tutor chats** (what new Ask and Tutor sessions start on) and one for **plans and briefs**. Both can be
-Claude or ChatGPT (GPT-6.2 Sol or GPT-6.2 Astra: `agent.backup` and `agent.extra`), and tutor chats can
-also be [Ampersand's tutor](https://ampersand.humansand.ai/docs/) (Humans&). Each Tutor session shows its model under its title and can switch it there. The model you
-switch to gets the conversation so far, and once a session has used more than one model, each answer is
-labelled with the one that wrote it. Picks are kept in `data/models.json`.
+**[&Tutor v0.2](https://ampersand.humansand.ai/docs/)** and **&Tutor v0.1** use Ampersand's
+text-only sessions API. Put `AMPERSAND_API_KEY` in `.env` and recreate the agent container
+with `docker compose up -d agent`. Either standard `agent.ampersand` version offers both
+in **Models**. Set it to `""` to remove them. The menu shows remaining credit when available.
+`agent.ampersand_effort` accepts `low`, `high` or `max`.
 
-Ampersand's tutor (`agent.ampersand`, `ampersand-tutor-v0.1`) only reads and writes text, through
-Ampersand's own sessions API. It can't open the library, search the web, look at photos, or save plans.
-Instead, each new session gets the dashboard's tutoring guidance, the session's mode, course and item, the
-agent's notes on you for that course (`notes/<course>.md`), and the text of the item's documents (up to
-about 30k tokens) in its instructions. Messages with photos or a canvas snapshot go to the plans model and
-say so. To set it up, put your key in `.env` as `AMPERSAND_API_KEY` and run `docker compose up -d agent`.
-Its prices (per million tokens: $1 input, $0.20 cached input, $5.20 output) go into each answer's cost,
-and the Models menu shows the credit left on the account. `agent.ampersand_effort` (`low`, `high`, `max`)
-sets how much it thinks per reply.
+Each version keeps a separate session. Ampersand receives the tutoring instructions, course
+and item context, relevant map entries, course notes and extracted text from the selected
+document or linked assignment documents. It can report results for submitted question cards
+to the dashboard, which validates them before updating the map. It can't browse the library
+or web, save plans, or see pictures. The plans model handles photos and canvas messages.
 
 ## The library
 
@@ -197,9 +223,9 @@ npm run dev                           # http://localhost:5173
 ```
 
 `dev.py` uses your `config.yaml` (with secrets from `.env`) if you've made one. Otherwise it
-falls back to `config.dev.yaml`: made-up demo items, no accounts needed. Run the tests with `.venv/bin/python -m pytest` in `backend/`. There's no agent locally
-unless you set `AGENT_URL` to a running runner (`python -m app.agent.runner`, which needs
-prime-agent and `ANTHROPIC_API_KEY`).
+falls back to `config.dev.yaml`: made-up demo items, no accounts needed. Run `.venv/bin/python -m pytest` in `backend/` and `npm test` followed by `npm run build`
+in `frontend/`. To use the tutor locally, point `AGENT_URL` at a running agent
+(`python -m app.agent.runner`) with the credentials for your selected model.
 
 ## Deploy on a home server
 
@@ -209,6 +235,7 @@ prime-agent and `ANTHROPIC_API_KEY`).
    gives up on it after about a minute and starts over with a new one.
 2. `cp .env.example .env` and fill in `TS_AUTHKEY` and `CANVAS_FEED_URL`, and for the agent
    `ANTHROPIC_API_KEY`, `PRIME_AGENT_DIR` (where prime-agent is installed) and your `PUID`/`PGID`.
+   See [Models and sign-in](#models-and-sign-in) for the default ChatGPT tutor or optional &Tutor.
 3. `cp config.example.yaml config.yaml` and edit it (your section, course colors, your hours).
 4. `mkdir -p data/agent-home data/agent-workspace data/snapshot data/library data/uploads` (so these are
    yours, not root's), then `docker compose up -d --build`.

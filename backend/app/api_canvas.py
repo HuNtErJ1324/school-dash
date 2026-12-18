@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .agent.prompts import HELP_TEXT
-from .agent.schemas import ConversationOut
+from .agent.schemas import Answers, ConversationOut
 from .api import SessionDep
 from .api_agent import _assistant, _conversation, _photos, _require_agent
 from .canvases import MAX_FILE_BYTES, CanvasFileError, file_path, list_files, save_file
@@ -134,6 +134,7 @@ class CanvasAsk(BaseModel):
     kind: Literal["help", "chat"]
     text: str = Field("", max_length=8000)
     snapshot: Snapshot | None = None
+    answers: Answers | None = None  # to the question cards in one of the tutor's messages
 
 
 @router.post("/{canvas_id}/ask", response_model=ConversationOut, status_code=202)
@@ -143,8 +144,8 @@ def ask(canvas_id: int, body: CanvasAsk, request: Request, s: SessionDep) -> Any
     canvas = _canvas(s, canvas_id)
     if canvas.conversation_id is None or s.get(Conversation, canvas.conversation_id) is None:
         raise HTTPException(409, "this canvas isn't a Tutor session's")
-    text = body.text.strip() or (HELP_TEXT if body.kind == "help" else "")
-    if not text:
+    text = body.text.strip() or (HELP_TEXT if body.kind == "help" and body.answers is None else "")
+    if not text and body.answers is None:
         raise HTTPException(422, "say what you'd like help with")
     photos = _photos(request, [body.snapshot.id] if body.snapshot else [])
     meta: dict[str, Any] = {"kind": body.kind}
@@ -152,8 +153,10 @@ def ask(canvas_id: int, body: CanvasAsk, request: Request, s: SessionDep) -> Any
         meta |= {"snapshot": body.snapshot.id, "size": [body.snapshot.width, body.snapshot.height],
                  "note": list(body.snapshot.note)}  # fmt: skip
     try:
-        assistant.add_message(canvas.conversation_id, text, photos, meta)
+        assistant.add_message(canvas.conversation_id, text, photos, meta, answers=body.answers)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     s.expire_all()
     return _conversation(s, canvas.conversation_id)

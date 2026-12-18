@@ -57,7 +57,7 @@ export function Popover({ anchor, label, onClose, children }: {
   }, [anchor, onClose]);
 
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("textarea, input, button, a")?.focus();
+    ref.current?.querySelector<HTMLElement>("textarea, input, select, button, a")?.focus();
   }, []);
 
   return createPortal(

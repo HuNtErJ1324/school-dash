@@ -90,6 +90,9 @@ class LibraryConfig(BaseModel):
 
 class AgentConfig(BaseModel):
     model: str = "claude-opus-5-5"
+    # Also appears in the menu, including on installs with an older explicit list of extras.
+    # An empty value follows the plans pick. A saved tutor choice takes precedence.
+    tutor: str = Field("openai-codex/gpt-6.3-astra", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     thinking: str = "medium"  # prime-agent's --thinking level
     # "provider/model" that answers when the Claude API is out of credit (or has no key): openai-codex/... is
     # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (README). "" for none. It's also
@@ -101,7 +104,7 @@ class AgentConfig(BaseModel):
     )
     # Humans& Ampersand's tutor model (ampersand.humansand.ai/docs), for tutoring chats: it reads and writes text
     # only, so it can't open the library, see photos or save plans. Needs AMPERSAND_API_KEY in .env. "" for none.
-    ampersand: str = Field("ampersand-tutor-v0.1", pattern=r"^$|^[\w.-]+$")
+    ampersand: str = Field("ampersand-tutor-v0.2", pattern=r"^$|^[\w.-]+$")
     ampersand_effort: Literal["low", "high", "max"] = "high"  # its reasoning budget: 8k, 16k, 32k tokens a reply
 
 

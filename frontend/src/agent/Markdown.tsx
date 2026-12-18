@@ -1,5 +1,6 @@
 import "katex/dist/katex.min.css";
 
+import type { Element, ElementContent, Root } from "hast";
 import { useEffect, useRef, type RefObject } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import rehypeKatex from "rehype-katex";
@@ -25,6 +26,52 @@ function vizSource(pre: ExtraProps["node"]): string | null {
   return code.children.map((c) => (c.type === "text" ? c.value : "")).join("");
 }
 
+const OPENING = /[([{"'“‘]+$/;
+const CLOSING = /^[.,;:!?)\]}"'”’]+/;
+
+const hasClass = (el: Element, name: string) =>
+  Array.isArray(el.properties.className) && el.properties.className.includes(name);
+
+/** How many characters KaTeX draws for a piece of math (its MathML copy, for screen readers, aside). */
+const drawn = (node: ElementContent): number =>
+  node.type === "text"
+    ? node.value.length
+    : node.type === "element" && !hasClass(node, "katex-mathml")
+      ? node.children.reduce((n, kid) => n + drawn(kid), 0)
+      : 0;
+
+/**
+ * Inline math and the punctuation touching it ("$x_0$." or "dom($f$)") in one nowrap span (styles.css), so a
+ * narrow chat doesn't start a line with the period or the parenthesis. Only short math: the span can't wrap at
+ * all, and a long formula wrapping matters more than where its period lands. Runs after KaTeX draws the math.
+ */
+function rehypeMathPunctuation() {
+  const glue = (node: Root | Element) => {
+    const kids = node.children as ElementContent[];
+    kids.forEach((kid, i) => {
+      if (kid.type !== "element" || kid.tagName === "pre" || hasClass(kid, "katex-display")) return;
+      if (!hasClass(kid, "katex")) return glue(kid);
+      if (drawn(kid) > 20) return;
+      const before = kids[i - 1];
+      const after = kids[i + 1];
+      const open = before?.type === "text" ? (OPENING.exec(before.value)?.[0] ?? "") : "";
+      const close = after?.type === "text" ? (CLOSING.exec(after.value)?.[0] ?? "") : "";
+      if (!open && !close) return;
+      const span: Element = { type: "element", tagName: "span", properties: { className: ["nobr"] }, children: [kid] };
+      if (open && before?.type === "text") {
+        before.value = before.value.slice(0, -open.length);
+        span.children.unshift({ type: "text", value: open });
+      }
+      if (close && after?.type === "text") {
+        after.value = after.value.slice(close.length);
+        span.children.push({ type: "text", value: close });
+      }
+      kids[i] = span;
+    });
+  };
+  return glue;
+}
+
 // Made once: a new `pre` each render would be a new component type to React, which would then reload every
 // diagram (and lose the student's place in it) whenever the chat refreshes.
 const COMPONENTS: Components = {
@@ -46,7 +93,7 @@ export function Markdown({ text }: { text: string }) {
     <div ref={root} className="md">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }], rehypeMathPunctuation]}
         urlTransform={transform}
         components={COMPONENTS}
       >

@@ -6,6 +6,7 @@ import { courseStyle } from "../courses";
 import { useCourses, useNow } from "../hooks";
 import { useQuarter } from "../quarter";
 import { ago } from "../time";
+import { QuickCheck } from "../tutor/Review";
 import { CloseIcon, TrashIcon, UploadIcon } from "../ui/icons";
 
 export interface LibraryOptions {
@@ -132,6 +133,12 @@ function DocRow({ doc }: { doc: LibraryDoc }) {
         {doc.pages ? `, ${doc.pages} pp.` : ""}
         {doc.source === "upload" ? ", added by you" : ""}
         {doc.note ? `. ${doc.note}` : ""}
+        {doc.has_text && (
+          <QuickCheck
+            start={{ documentId: doc.id }}
+            text={`Quiz me on ${doc.title}. Use this document and show where to check each answer after I try.`}
+          />
+        )}
       </span>
       {doc.source === "upload" && (
         <button

@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import type { Answers } from "../api";
 import { CloseIcon } from "../ui/icons";
+
+/**
+ * A way to ask the conversation a diagram or a question card is in: a broken diagram offers to send the tutor
+ * its error, and cards send their answers (`answers`, with `text` beside them, often empty). `ask` resolves to
+ * whether it was sent. Chats provide it (MessageList); a brief, which has no conversation, doesn't.
+ */
+export interface DiagramAsker {
+  ask: (text: string, answers?: Answers) => Promise<boolean>;
+  busy: boolean;
+}
+
+export const DiagramAsk = createContext<DiagramAsker | null>(null);
 
 /**
  * An interactive diagram from the agent: the web page in a ```viz block (the agent's AGENTS.md,
@@ -10,35 +23,102 @@ import { CloseIcon } from "../ui/icons";
  * any frame can (and that request goes out), but it doesn't get to stay there, where a diagram planted by a
  * document in the library could show, say, a working lookalike sign-in in the chat: the chat stops a diagram
  * whose page stops answering (Frame).
+ *
+ * Full screen lifts this same figure into the top layer as a popover, over everything (a brief's dialog, a
+ * session's canvas), without moving it: a frame that moves reloads, and the student would lose their place.
  */
 export function Viz({ source }: { source: string }) {
   const token = useMemo(newToken, []);
   const doc = useMemo(() => vizDocument(source, token), [source, token]);
+  const figure = useRef<HTMLElement>(null);
   const [height, setHeight] = useState(START_HEIGHT);
   const [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [stopped, setStopped] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const conversation = useContext(DiagramAsk);
   const firstError = useCallback((message: string) => setError((had) => had ?? message), []);
   const stop = useCallback(() => setStopped(true), []);
+  const exitFull = useCallback(() => {
+    if (figure.current?.matches(":popover-open")) figure.current.hidePopover();
+  }, []);
 
+  useEffect(() => {
+    const el = figure.current;
+    if (!el) return;
+    // Esc (outside the frame), the button, or the frame closing it all end here.
+    const toggled = (e: Event) => {
+      const open = (e as ToggleEvent).newState === "open";
+      setFull(open);
+      if (open) el.querySelector("iframe")?.focus(); // so its keys (Space, the arrows) work right away
+    };
+    el.addEventListener("toggle", toggled);
+    return () => el.removeEventListener("toggle", toggled);
+  }, []);
+  useEffect(() => {
+    if (stopped) exitFull();
+  }, [stopped, exitFull]);
+
+  const broken = stopped ? "it went to another page or stopped responding" : error;
   return (
-    <figure className="viz">
-      {!stopped && <Frame doc={doc} token={token} height={height} onHeight={setHeight} onError={firstError} onLeave={stop} />}
+    <figure
+      ref={figure}
+      className="viz"
+      popover="auto"
+      aria-label={full ? "Interactive diagram, full screen" : undefined}
+    >
+      {!stopped && (
+        <Frame
+          doc={doc}
+          token={token}
+          height={full ? undefined : height}
+          onHeight={setHeight}
+          onError={firstError}
+          onLeave={stop}
+          onEscape={exitFull}
+        />
+      )}
       <figcaption>
         {stopped ? (
           <span className="problem">The diagram went to another page or stopped responding, so it was closed.</span>
         ) : error ? (
           <span className="problem">The diagram hit an error: {error}</span>
-        ) : (
-          <span />
-        )}
-        {!stopped && (
-          <button type="button" className="text-button" onClick={() => setFull(true)}>
-            Full screen
+        ) : null}
+        {broken && conversation && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={asked || conversation.busy}
+            title="Sends the tutor the error so it can send a working version"
+            onClick={() => {
+              setAsked(true);
+              const text = `Your diagram didn't work (${broken}). Please send a fixed version.`;
+              void conversation.ask(text).then(setAsked); // back to the button if it couldn't be sent
+            }}
+          >
+            {asked ? "Asked the tutor" : "Ask the tutor to fix it"}
           </button>
         )}
+        {!stopped &&
+          (full ? (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Exit full screen"
+              title="Exit full screen (Esc)"
+              onClick={exitFull}
+            >
+              <CloseIcon />
+            </button>
+          ) : (
+            CAN_LIFT && (
+              <button type="button" className="text-button" onClick={() => figure.current?.showPopover()}>
+                Full screen
+              </button>
+            )
+          ))}
       </figcaption>
-      {(error || stopped) && (
+      {(error || stopped) && !full && (
         <details>
           <summary>Its code</summary>
           <pre>
@@ -46,46 +126,11 @@ export function Viz({ source }: { source: string }) {
           </pre>
         </details>
       )}
-      {full && !stopped && (
-        <FullScreen doc={doc} token={token} onError={firstError} onLeave={stop} onClose={() => setFull(false)} />
-      )}
     </figure>
   );
 }
 
-/**
- * The diagram over the whole screen, in a frame of its own (so it starts over: moving the inline one would reload
- * it anyway). A modal dialog, so it's above everything, a brief's dialog included, and Esc closes it.
- */
-function FullScreen({ doc, token, onError, onLeave, onClose }: {
-  doc: string;
-  token: string;
-  onError: (message: string) => void;
-  onLeave: () => void;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="viz-full"
-      aria-label="Interactive diagram"
-      onClose={(e) => {
-        e.stopPropagation(); // React passes close up its own tree: it would close a brief's dialog around this one
-        onClose();
-      }}
-    >
-      <button type="button" className="icon-button" aria-label="Close" title="Close (Esc)" onClick={() => ref.current?.close()}>
-        <CloseIcon />
-      </button>
-      <Frame doc={doc} token={token} onError={onError} onLeave={onLeave} onEscape={() => ref.current?.close()} />
-    </dialog>
-  );
-}
-
+const CAN_LIFT = "showPopover" in HTMLElement.prototype; // full screen needs popovers (Safari 17, Firefox 125)
 const START_HEIGHT = 300; // until the page says how tall it is
 const MIN_HEIGHT = 32;
 const MAX_HEIGHT = 1600; // styles.css also caps it at most of the screen
@@ -173,11 +218,30 @@ const PALETTE = ["--bg", "--bg-raised", "--bg-inset", "--text", "--subtle", "--m
  * or fails to load, something the CSP blocked), so a broken diagram says why instead of sitting blank, and Esc.
  * And it answers the chat's "still there?" with the frame's token (Frame). The diagram's own code runs after it,
  * so it takes itself out of the page first, token and all, before that code could read it.
+ *
+ * A frame with no origin has no storage (reading localStorage throws) and no alert boxes (they're skipped), so
+ * diagrams get storage that lasts as long as the page, and a call to alert, confirm or prompt says it didn't work.
  */
 const FRAME_SCRIPT = `(() => {
   "use strict";
   document.currentScript.remove();
   const up = parent, post = (viz) => up.postMessage({ viz }, "*");
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { window[name].length; continue; } catch {}
+    const data = new Map(), key = String;
+    const store = {
+      getItem: (k) => (data.has(key(k)) ? data.get(key(k)) : null),
+      setItem: (k, v) => void data.set(key(k), String(v)),
+      removeItem: (k) => void data.delete(key(k)),
+      clear: () => data.clear(),
+      key: (i) => [...data.keys()][i] ?? null,
+      get length() { return data.size; },
+    };
+    try { Object.defineProperty(window, name, { value: store, configurable: true }); } catch {}
+  }
+  for (const name of ["alert", "confirm", "prompt"]) {
+    window[name] = () => (post({ error: name + "() can't open a box in a diagram" }), name === "confirm" ? false : null);
+  }
   const here = () => post({ here: TOKEN });
   addEventListener("message", (e) => e.source === up && here());
   here();
@@ -225,6 +289,7 @@ export function vizDocument(source: string, token: string): string {
 @font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Regular.woff2") format("woff2"); font-weight: 400; }
 @font-face { font-family: "CommitMono"; src: url("${lib}fonts/CommitMonoNF-Bold.woff2") format("woff2"); font-weight: 700; }
 :root { color-scheme: dark; ${palette} }
+html { scrollbar-color: var(--border-bright) var(--bg-raised); scrollbar-width: thin; }
 html, body { margin: 0; }
 body { padding: 10px; background: var(--bg-raised); color: var(--text); font: 13px/1.5 "CommitMono", ui-monospace, monospace; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -233,6 +298,11 @@ button:hover:not(:disabled) { border-color: var(--rose); color: var(--rose); }
 button:disabled { opacity: 0.5; cursor: default; }
 input, select, textarea { background: var(--bg-inset); border: 1px solid var(--border); }
 input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color: var(--foam); }
+button, select, input[type="range"] { touch-action: manipulation; }
+@media (pointer: coarse) {
+  button, select { min-height: 36px; padding: 4px 12px; }
+  input[type="range"] { height: 32px; }
+}
 svg { max-width: 100%; }
 </style>
 </head><body>

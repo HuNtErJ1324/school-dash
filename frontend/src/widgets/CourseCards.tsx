@@ -1,9 +1,12 @@
 import { useMemo } from "react";
 
 import type { Course, Item } from "../api";
+import { useConcepts } from "../agent/hooks";
 import { courseStyle } from "../courses";
 import { hourFloor, useCourses, useItems, useNow, useTimezone } from "../hooks";
+import { Link } from "../router";
 import { DAY, relative, shortWhen } from "../time";
+import { useTodayKey } from "../tutor/Review";
 import { isDone, isPastDue, TitleLink } from "./parts";
 
 export interface CourseCardsOptions {
@@ -36,6 +39,8 @@ export function CourseCards({ options }: { options: CourseCardsOptions }) {
   const tz = useTimezone();
   const hour = hourFloor(now);
   const courses = useCourses();
+  const concepts = useConcepts();
+  const today = useTodayKey();
   const items = useItems({ start: new Date(hour - 7 * DAY), end: new Date(hour + 28 * DAY) });
   const cards = useMemo(() => {
     const chosen = (courses.data ?? []).filter((c) => !options.courses.length || options.courses.includes(c.id));
@@ -49,7 +54,8 @@ export function CourseCards({ options }: { options: CourseCardsOptions }) {
   return (
     <ul className="course-cards">
       {cards.map((s) => (
-        <CourseCard key={s.course.id} summary={s} options={options} now={now} tz={tz} />
+        <CourseCard key={s.course.id} summary={s} options={options} now={now} tz={tz}
+          due={(concepts.data ?? []).filter((c) => c.course_id === s.course.id && c.review.due_on <= today).length} />
       ))}
     </ul>
   );
@@ -70,7 +76,9 @@ function summarize(course: Course, items: Item[], now: number): Summary {
   };
 }
 
-function CourseCard({ summary: s, options, now, tz }: { summary: Summary; options: CourseCardsOptions; now: number; tz: string }) {
+function CourseCard({ summary: s, options, now, tz, due }: {
+  summary: Summary; options: CourseCardsOptions; now: number; tz: string; due: number;
+}) {
   const links = Object.entries(s.course.links).sort(
     ([a], [b]) => (LINK_ORDER.indexOf(a) + 1 || 99) - (LINK_ORDER.indexOf(b) + 1 || 99),
   );
@@ -83,6 +91,11 @@ function CourseCard({ summary: s, options, now, tz }: { summary: Summary; option
       <p className="course-card-counts">
         <span>{s.dueThisWeek === 0 ? "Nothing due this week" : `${s.dueThisWeek} due this week`}</span>
         {s.pastDue > 0 && <span className="problem">{s.pastDue} past due</span>}
+        {due > 0 && (
+          <Link to={`/tutor/map/${s.course.id}`} className="course-review">
+            {due} {due === 1 ? "idea" : "ideas"} to review
+          </Link>
+        )}
       </p>
 
       <dl className="course-card-facts">

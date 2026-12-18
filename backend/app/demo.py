@@ -1,5 +1,5 @@
-"""A look around without any accounts: made-up courses, deadlines and grades, a day's plan, a tutoring
-session and a whiteboard, in a throwaway folder.
+"""A look around without any accounts: made-up courses, deadlines and grades, a day's plan, tutoring sessions
+(one with question cards), a concept map and a whiteboard, in a throwaway folder.
 
     cd backend && python -m app.demo     # then open http://localhost:8765 (or run the frontend's npm run dev)
 
@@ -12,6 +12,7 @@ built it.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -25,7 +26,9 @@ from .config import Settings, load_config
 from .courses import sync_config_courses
 from .db import make_engine, make_sessionmaker
 from .migrate import upgrade
-from .models import Canvas, Conversation, Message, Plan
+from .agent.prompts import answers_text
+from .agent.schemas import Answers
+from .models import Canvas, Concept, Conversation, Message, Plan
 
 TZ = "America/Los_Angeles"
 CONFIG = f"""# The demo: made-up courses only (see app/sources/demo.py).
@@ -100,6 +103,7 @@ def seed(config_path: Path, data_dir: Path) -> None:
             s.add(Message(conversation_id=conv.id, role=role, status="ready", text=text,
                           created_at=now - timedelta(minutes=20 - 5 * i)))  # fmt: skip
         seed_canvas(s, now)
+        seed_learning(s, now)
     engine.dispose()
 
 
@@ -158,6 +162,83 @@ def seed_canvas(s, now: datetime) -> None:
     s.add(Canvas(title=conv.title, course_id="demo101", conversation_id=conv.id, scene={"elements": elements, "appState": VIEW},
                  state={"applied": replies, "frames": {}, "problem": problem}, created_at=conv.created_at,
                  updated_at=conv.updated_at))  # fmt: skip
+
+
+def seed_learning(s, now: datetime) -> None:
+    """DEMO 101's concept map, and an Explain session partway through: the probe's cards answered, the roadmap
+    taken, and the first step's prediction waiting for an answer."""
+    ago = lambda days: (now - timedelta(days=days)).isoformat()  # noqa: E731
+    ideas = [
+        ("base-case", "A recursive function needs a base case that returns without recursing", [], "shown",
+         [{"kind": "probe", "correct": True, "confidence": 90, "note": "Named n = 0 for sum right away"}]),
+        ("progress", "Each recursive call must move toward the base case", ["base-case"], "shown",
+         [{"kind": "teach", "correct": True, "confidence": 60}, {"kind": "practice", "correct": True, "confidence": 85}]),
+        ("stack-frames", "Every call gets its own stack frame, kept until it returns", [], "taught",
+         [{"kind": "teach", "correct": None, "confidence": None, "note": "Explained with the step-through diagram"}]),
+        ("stack-overflow", "Recursion that never reaches its base case runs out of stack", ["stack-frames", "progress"],
+         "shaky", [{"kind": "probe", "correct": False, "confidence": 80,
+                    "note": "Thought the program loops forever instead of crashing"}]),
+        ("induction-base", "An induction proof starts by checking the smallest case", [], "shown",
+         [{"kind": "practice", "correct": True, "confidence": 95}]),
+        ("induction-step", "The inductive step assumes P(k) and proves P(k+1) from it", ["induction-base"], "taught",
+         [{"kind": "teach", "correct": False, "confidence": 40, "note": "Stalled factoring out (k+1)"}]),
+        ("recursion-is-induction", "A recursive function is right if its base case is, and each call is right "
+         "whenever the smaller calls are", ["base-case", "progress", "induction-step"], "taught", []),
+    ]  # fmt: skip
+    for i, (key, title, requires, status, evidence) in enumerate(ideas):
+        s.add(Concept(course_id="demo101", key=key, title=title, requires=requires, status=status,
+                      evidence=[{**e, "at": ago(6 - i * 0.7), "session": None} for e in evidence],
+                      covered="[Lecture 6: recursion, slide 12](https://example.com/demo101/lecture6)" if i < 4 else None,
+                      created_at=now - timedelta(days=7 - i), updated_at=now - timedelta(days=6 - i * 0.7)))  # fmt: skip
+
+    conv = Conversation(title="Why does deep recursion crash?", mode="explain", course_id="demo101",
+                        created_at=now - timedelta(minutes=9), updated_at=now - timedelta(minutes=1))  # fmt: skip
+    s.add(conv)
+    s.flush()
+    probe = [
+        {"label": "Probe 1 of 2", "question": "`sum(3)` calls `sum(2)`, which calls `sum(1)`. While `sum(1)` runs, "
+         "which calls have a stack frame?", "choices": ["Only `sum(1)`", "`sum(1)` and `sum(2)`",
+         "`sum(1)`, `sum(2)` and `sum(3)`", "None: frames are made when a call returns"], "ideas": ["stack-frames"]},
+        {"label": "Probe 2 of 2", "question": "A recursive `sum(n)` has no base case. What happens on `sum(5)`?",
+         "choices": ["It loops forever", "It crashes when the stack runs out", "It returns 0",
+         "It's a compile error"], "ideas": ["stack-overflow"]},
+    ]  # fmt: skip
+    plan = {"goal": "why deep recursion crashes", "known": ["base cases", "progress toward them"], "steps": [
+        {"title": "A frame per call", "detail": "What a call keeps on the stack while it waits for the next."},
+        {"title": "The stack has a limit", "detail": "How deep 1 MB of stack goes for a small function."},
+        {"title": "No base case: overflow", "detail": "Why it crashes rather than looping forever."},
+    ]}  # fmt: skip
+    block = lambda kind, o: f"```{kind}\n{json.dumps(o)}\n```"  # noqa: E731
+    turns: list[tuple[str, str, dict | None]] = [
+        ("user", "Why does deep recursion crash? My sum works for small n and dies for big ones.", None),
+        ("assistant", "Two quick questions first, so I start from what you already have.\n\n"
+                      + "\n\n".join(block("check", c) for c in probe), None),
+        ("user", "", {"cards": [
+            {"index": 0, "question": probe[0]["question"], "choice": 2, "answer": probe[0]["choices"][2],
+             "thinking": "Each one is still waiting for the one it called", "confidence": 70},
+            {"index": 1, "question": probe[1]["question"], "choice": 0, "answer": probe[1]["choices"][0],
+             "thinking": "Nothing stops it, so it keeps calling", "confidence": 80},
+        ], "reading": "Is the stack the same as the heap?"}),
+        ("assistant", "You've got the frames: all three are waiting. The second one is the interesting miss: you "
+                      "were 80% sure it loops forever, and that's the idea we'll take apart. (The heap is a "
+                      "different region: we'll come to it in step 2.)\n\nHere's the plan:\n\n"
+                      + block("roadmap", plan), None),
+        ("user", "", {"roadmap": {"accepted": True, "note": ""}}),
+        ("assistant", "Step 1. Before I say anything about frames, a prediction.\n\n"
+                      + block("check", {"label": "Predict", "question": "`sum(n)` adds `n` to `sum(n - 1)`. When "
+                                        "`sum(4)` is called, what does its frame have to keep until `sum(3)` "
+                                        "returns?", "placeholder": "What would be lost if the frame didn't keep it?",
+                                        "ideas": ["stack-frames"]})
+                      + "\n\n" + block("roadmap", {**plan, "at": 1}), None),
+    ]  # fmt: skip
+    asked = None
+    for i, (role, text, answers) in enumerate(turns):
+        sent = Answers.model_validate({"message_id": asked, **answers}) if answers else None
+        m = Message(conversation_id=conv.id, role=role, status="ready", text=answers_text(sent) if sent else text,
+                    answers=sent.model_dump() if sent else None, created_at=now - timedelta(minutes=9 - i))  # fmt: skip
+        s.add(m)
+        s.flush()
+        asked = m.id
 
 
 def main() -> None:

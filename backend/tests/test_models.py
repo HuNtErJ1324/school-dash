@@ -18,6 +18,8 @@ from app.models import Document
 
 CLAUDE, CHATGPT, AMPERSAND = "anthropic/claude-opus-5-5", "openai-codex/gpt-6.2-sol", "ampersand/ampersand-tutor-v0.1"
 ASTRA = "openai-codex/gpt-6.2-astra"
+DEFAULT = "openai-codex/gpt-6.3-astra"
+TUTOR = "ampersand/ampersand-tutor-v0.2"
 
 
 # -- the menu ------------------------------------------------------------------------------------------------------
@@ -26,22 +28,27 @@ ASTRA = "openai-codex/gpt-6.2-astra"
 def test_the_menu_offers_claude_chatgpt_and_ampersand():
     menu = choices(AgentConfig())
     assert [(c.id, c.label, c.text_only) for c in menu] == [
-        (CLAUDE, "Claude Opus 5.5", False), (CHATGPT, "GPT-6.2 Sol", False), (ASTRA, "GPT-6.2 Astra", False),
-        (AMPERSAND, "Ampersand Tutor", True),
+        (CLAUDE, "Claude Opus 5.5", False), (CHATGPT, "GPT-6.2 Sol", False), (DEFAULT, "GPT-6.3 Astra", False),
+        (ASTRA, "GPT-6.2 Astra", False), (TUTOR, "&Tutor v0.2", True), (AMPERSAND, "&Tutor v0.1", True),
     ]  # fmt: skip
-    assert [c.id for c in choices(AgentConfig(backup="", extra=[], ampersand=""))] == [CLAUDE]
+    assert [c.id for c in choices(AgentConfig(backup="", tutor="", extra=[], ampersand=""))] == [CLAUDE]
+    legacy = AgentConfig(extra=[ASTRA], ampersand="ampersand-tutor-v0.1")
+    assert choices(legacy) == menu
     # config.yaml can list others; one listed twice is offered once, and one without a name here goes by its id.
-    older = AgentConfig(extra=[CHATGPT, "openai-codex/gpt-6.1-sol"], ampersand="")
+    older = AgentConfig(tutor=CHATGPT, extra=[CHATGPT, "openai-codex/gpt-6.1-sol"], ampersand="")
     assert [c.label for c in choices(older)] == ["Claude Opus 5.5", "GPT-6.2 Sol", "ChatGPT gpt-6.1-sol"]
     with pytest.raises(ValueError):
         AgentConfig(extra=["gpt-6.2-astra"])  # needs its provider
-    assert (engine(CLAUDE), engine(CHATGPT), engine(None), engine(AMPERSAND)) == ("prime", "prime", "prime", "ampersand")
+    assert engine(CLAUDE) == engine(CHATGPT) == engine(DEFAULT) == engine(None) == "prime"
+    assert engine(AMPERSAND) != engine(TUTOR)
     assert label("anthropic/claude-sonnet-5-5") == "Claude Sonnet 5.5"
 
 
 def test_picks_are_kept_and_checked(tmp_path):
     picks = Picks(tmp_path / "models.json", AgentConfig())
-    assert (picks.agent, picks.tutor) == (CLAUDE, CLAUDE)
+    assert (picks.agent, picks.tutor) == (CLAUDE, DEFAULT)
+    picks.set(agent=CHATGPT)
+    assert picks.tutor == DEFAULT and Picks(tmp_path / "models.json", AgentConfig(tutor="")).tutor == CHATGPT
     picks.set(agent=CHATGPT, tutor=AMPERSAND)
     again = Picks(tmp_path / "models.json", AgentConfig())
     assert (again.agent, again.tutor) == (CHATGPT, AMPERSAND)
@@ -49,9 +56,9 @@ def test_picks_are_kept_and_checked(tmp_path):
         again.set(agent=AMPERSAND)  # it can't save a plan
     with pytest.raises(ValueError, match="isn't one of"):
         again.set(tutor="openai/gpt-4o")
-    # config.yaml stops offering a pick: back to Claude
+    # Removed choices fall back to the separate defaults.
     gone = Picks(tmp_path / "models.json", AgentConfig(backup="", ampersand=""))
-    assert (gone.agent, gone.tutor) == (CLAUDE, CLAUDE)
+    assert (gone.agent, gone.tutor) == (CLAUDE, DEFAULT)
     again.set(agent=ASTRA, tutor=ASTRA)  # the other ChatGPT model does both jobs too
     assert (again.agent, again.tutor) == (ASTRA, ASTRA)
 
@@ -60,9 +67,11 @@ def test_the_menu_in_the_api(client):
     client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": True, "ampersand_key": True, "logins": ["openai-codex"]}
     status = client.get("/api/agent").json()
     assert [(m["id"], m["available"]) for m in status["models"]] == [
-        (CLAUDE, True), (CHATGPT, True), (ASTRA, True), (AMPERSAND, True),
+        (CLAUDE, True), (CHATGPT, True), (DEFAULT, True), (ASTRA, True), (TUTOR, True), (AMPERSAND, True),
     ]  # fmt: skip
-    assert (status["agent_model"], status["tutor_model"], status["ampersand_credit"]) == (CLAUDE, CLAUDE, 254.5)
+    assert (status["agent_model"], status["tutor_model"], status["ampersand_credit"]) == (CLAUDE, DEFAULT, 254.5)
+    conv = client.post("/api/conversations", json={"text": "Help me test a claim"}).json()
+    assert done_after(client, conv["id"], 2)["messages"][1]["model"] == DEFAULT
 
     status = client.put("/api/agent/models", json={"agent": CHATGPT, "tutor": AMPERSAND}).json()
     assert (status["agent_model"], status["tutor_model"], status["ready"]) == (CHATGPT, AMPERSAND, True)
@@ -79,9 +88,47 @@ def test_the_menu_in_the_api(client):
     client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": True, "logins": []}
     status = client.get("/api/agent").json()
     assert [m["problem"] for m in status["models"]][1:] == [
-        *["Sign prime-agent in to openai-codex (see the README)."] * 2, "Add AMPERSAND_API_KEY to .env and restart the stack.",
+        *["Sign prime-agent in to openai-codex (see the README)."] * 3,
+        *["Add AMPERSAND_API_KEY to .env and restart the stack."] * 2,
     ]  # fmt: skip
     assert not status["ready"] and "openai-codex" in status["problem"] and status["ampersand_credit"] is None
+
+
+def test_model_availability_distinguishes_the_backup_from_a_direct_login(client):
+    client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": False, "logins": ["openai-codex"]}
+    status = client.get("/api/agent").json()
+    models = {m["id"]: m for m in status["models"]}
+    assert status["ready"] and models[CLAUDE]["fallback"] == CHATGPT
+    assert models[DEFAULT]["available"] and models[DEFAULT]["fallback"] is None
+    client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": False, "logins": []}
+    status = client.get("/api/agent").json()
+    assert not status["ready"] and not any(m["available"] or m["fallback"] for m in status["models"])
+
+
+def test_a_new_default_does_not_change_a_session_in_progress(client):
+    cid = client.post("/api/conversations", json={"text": "Question"}).json()["id"]
+    assert done_after(client, cid, 2)["model"] == DEFAULT
+    client.put("/api/agent/models", json={"tutor": TUTOR})
+    client.post(f"/api/conversations/{cid}/messages", json={"text": "Follow up"})
+    assert done_after(client, cid, 4)["messages"][-1]["model"] == DEFAULT
+    new = client.post("/api/conversations", json={"text": "Next topic"}).json()
+    assert done_after(client, new["id"], 2)["messages"][-1]["model"] == TUTOR
+
+
+def test_tutor_versions_keep_their_own_history(client):
+    client.fake.healthy = {"ok": True, "prime_agent": False, "ampersand_key": True}
+    status = client.put("/api/agent/models", json={"tutor": TUTOR}).json()
+    assert not status["ready"]
+    assert [c["id"] for c in status["models"] if c["available"]] == [TUTOR, AMPERSAND]
+    conv = client.post("/api/conversations", json={"text": "Q1"}).json()
+    assert done_after(client, conv["id"], 2)["model"] == TUTOR
+    url = f"/api/conversations/{conv['id']}"
+    for i, model in enumerate([AMPERSAND, TUTOR], 2):
+        client.patch(url, json={"model": model})
+        client.post(url + "/messages", json={"text": f"Q{i}"})
+        assert done_after(client, conv["id"], i * 2)["messages"][-1]["model"] == model
+    assert "Tutor (&Tutor v0.2)" in client.fake.calls[1]["history"]
+    assert "Q1" not in client.fake.calls[2]["catch_up"] and "Q2" in client.fake.calls[2]["catch_up"]
 
 
 # -- conversations on Ampersand, and switching ---------------------------------------------------------------------
@@ -115,8 +162,10 @@ def test_an_ampersand_session_gets_its_context_in_instructions(client, tmp_path)
     assert done["messages"][1]["model"] == AMPERSAND and done["messages"][1]["cost"] == 0.01
     thread, prompt, instructions = client.fake.asked[-1]
     assert (thread, prompt) == (f"chat:{conv['id']}", "Explain COW fork")  # the session's setup is in instructions
-    assert "Mode: Explain. Help me understand this." in instructions and "Course: CSE 410" in instructions
+    assert "Mode: Explain. Teach me this in three phases" in instructions and "Course: CSE 410" in instructions
     assert "### The dial: scaffold or push for rigor" in instructions and "attach_image" not in instructions
+    # It asks with question cards too (they're text), but has no workspace to save to the concept map from.
+    assert "### Question cards" in instructions and "school.save_concepts" not in instructions
     assert "Shaky on TLB shootdowns." in instructions
     assert f"### doc {doc_id}: Lab 3 spec (assignment, 1 pages)\n--- page 1 ---\nImplement copy-on-write fork." in instructions
     assert client.fake.calls[-1] == {"model": AMPERSAND, "history": "", "catch_up": ""}
@@ -136,7 +185,7 @@ def test_switching_models_hands_the_conversation_over(client):
     done = done_after(client, conv["id"], 4)
     prompt = client.fake.asked[-1][1]
     assert prompt.startswith("[Tutoring session: Quiz me (course CSE 410)]")
-    assert "Student: Q1\n\nTutor (Ampersand Tutor): A1 from Ampersand\n[End of that." in prompt and prompt.endswith("Q2")
+    assert "Student: Q1\n\nTutor (&Tutor v0.1): A1 from Ampersand\n[End of that." in prompt and prompt.endswith("Q2")
     assert done["messages"][3]["model"] == CLAUDE
 
     # Back to Ampersand: it's told only what it missed.
@@ -255,6 +304,18 @@ def test_ampersand_sessions_start_and_continue(ampersand):
     assert sent["input"][0]["content"][0]["text"] == "[Since...]\n\nAnd then?"
 
 
+def test_versions_create_distinct_remote_sessions_and_reset_together(ampersand):
+    def ask(version):
+        return runner.ask_ampersand("chat:7", "Q", "Tutor.", f"ampersand-tutor-v{version}")["session"]
+
+    assert [ask("0.1"), ask("0.2"), ask("0.1"), ask("0.2")] == ["sess_1", "sess_2", "sess_1", "sess_2"]
+    assert json.loads(ampersand.requests[1].content)["agent"]["model"] == "ampersand-tutor-v0.2"
+    runner._save_thread("ampersand:chat:70", "other")
+    runner.reset("chat:7")
+    assert runner._threads() == {"ampersand:chat:70": "other"}
+    assert not ampersand.sessions
+
+
 def test_a_lost_ampersand_session_starts_over_with_the_history(ampersand):
     runner._save_thread("ampersand:chat:8", "sess_gone")
     res = runner.ask_ampersand("chat:8", "Q", "You tutor.", "ampersand-tutor-v0.1", history="Student: earlier")
@@ -300,13 +361,14 @@ def test_ampersand_credit_is_read_now_and_then(ampersand):
     assert sum(r.url.path == "/v1/account/balance" for r in ampersand.requests) == 1  # cached for 5 minutes
 
 
-def test_chatgpt_answers_on_purpose_without_a_claude_key(workspace, monkeypatch):
+@pytest.mark.parametrize("name", ["gpt-6.2-sol", "gpt-6.3-astra"])
+def test_chatgpt_answers_on_purpose_without_a_claude_key(workspace, monkeypatch, name):
     calls = []
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls))
-    res = runner.ask("t", "p", "s", "gpt-6.2-sol", provider="openai-codex")
-    assert [which(c) for c in calls] == ["openai-codex/gpt-6.2-sol"]
-    assert (res["text"], res["provider"], res["cost"]) == ("From gpt-6.2-sol.", "openai-codex", 0)
+    res = runner.ask("t", "p", "s", name, provider="openai-codex")
+    assert [which(c) for c in calls] == [f"openai-codex/{name}"]
+    assert (res["text"], res["provider"], res["cost"]) == (f"From {name}.", "openai-codex", 0)
 
 
 def test_transcripts_leave_out_diagram_code():

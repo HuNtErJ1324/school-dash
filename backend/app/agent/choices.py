@@ -5,8 +5,7 @@ prime-agent, with the workspace's tools: the library, Python, the web, photos, s
 tutor (Humans&) is a chat model behind its own API: text in, text out, so it only answers tutoring chats, and a
 message with photos or a canvas goes to the plans model instead.
 
-The menu is config.yaml's agent section: `model` (Claude), `backup` and `extra` (ChatGPT: GPT-6.2 Sol and GPT-6.2
-Astra unless you list others), and `ampersand`.
+The menu is config.yaml's agent section: `model` (Claude), `backup`, `tutor`, `extra` and `ampersand`.
 
 Two picks, kept in data/models.json: one for plans and briefs, one that new tutoring chats start on. A conversation
 keeps the model it started on until you switch it.
@@ -26,14 +25,17 @@ from ..config import AgentConfig
 log = logging.getLogger(__name__)
 
 AMPERSAND = "ampersand"
+TUTOR_VERSIONS = ("ampersand-tutor-v0.2", "ampersand-tutor-v0.1")
 PROVIDERS = {"anthropic": "Claude", "openai-codex": "ChatGPT", AMPERSAND: "Ampersand"}
 NAMES = {
     "claude-opus-5-5": "Claude Opus 5.5",
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
+    "gpt-6.3-astra": "GPT-6.3 Astra",
     "gpt-6.2-astra": "GPT-6.2 Astra",
     "gpt-6.2-sol": "GPT-6.2 Sol",
-    "ampersand-tutor-v0.1": "Ampersand Tutor",
+    "ampersand-tutor-v0.2": "&Tutor v0.2",
+    "ampersand-tutor-v0.1": "&Tutor v0.1",
     "ampersand-v0.1": "Ampersand",
 }
 
@@ -67,45 +69,44 @@ def label(model: str | None) -> str:
 def engine(model: str | None) -> str:
     """Which conversation history a model shares: prime-agent's sessions (Claude and ChatGPT carry each other's
     turns), or Ampersand's. Messages from before the menu existed (no model) were prime-agent's."""
-    return AMPERSAND if (model or "").startswith(AMPERSAND + "/") else "prime"
+    # An Ampersand session is bound to the model it was created with.
+    return model if model and model.startswith(AMPERSAND + "/") else "prime"
 
 
 def choices(config: AgentConfig) -> list[Choice]:
-    out = [Choice(f"anthropic/{config.model}", label(f"anthropic/{config.model}"), False)]
-    for model in dict.fromkeys([config.backup, *config.extra]):  # in order, each once
-        if model and model != out[0].id:
-            out.append(Choice(model, label(model), False))
+    models = [f"anthropic/{config.model}", config.backup, config.tutor, *config.extra]
     if config.ampersand:
-        out.append(Choice(f"{AMPERSAND}/{config.ampersand}", label(f"{AMPERSAND}/{config.ampersand}"), True))
-    return out
+        # Keep old chats selectable, including on installs that still name v0.1 in config.yaml.
+        versions = TUTOR_VERSIONS if config.ampersand in TUTOR_VERSIONS else (config.ampersand,)
+        models.extend(f"{AMPERSAND}/{name}" for name in versions)
+    return [Choice(model, label(model), engine(model) != "prime") for model in dict.fromkeys(models) if model]
 
 
 def find(config: AgentConfig, model: str | None) -> Choice | None:
     return next((c for c in choices(config) if c.id == model), None)
 
 
-def available(choice: Choice, health: dict[str, Any]) -> bool:
-    """Whether the agent container can run it now: a key for Claude and Ampersand, a login for the rest."""
+def problem(health: dict[str, Any], backup: str = "", model: str | None = None) -> str | None:
+    """Check the selected provider. Text-only chats work even without prime-agent or a plans key."""
     if not health.get("ok"):
-        return False
-    if choice.provider == "anthropic":
-        return bool(health.get("api_key"))
-    if choice.provider == AMPERSAND:
-        return bool(health.get("ampersand_key"))
-    return choice.provider in (health.get("logins") or [])
-
-
-def why_not(choice: Choice) -> str:
-    if choice.provider == "anthropic":
+        return health.get("error") or "The agent container isn't answering."
+    provider = (model or "anthropic/").split("/")[0]
+    if provider == AMPERSAND:
+        return None if health.get("ampersand_key") else "Add AMPERSAND_API_KEY to .env and restart the stack."
+    if not health.get("prime_agent"):
+        return "Set PRIME_AGENT_DIR in .env to install prime-agent in the agent container."
+    logins = health.get("logins") or []
+    if provider != "anthropic":
+        if provider not in logins:
+            return f"Sign prime-agent in to {provider} (see the README)."
+    elif not health.get("api_key") and not (backup and backup.split("/")[0] in logins):
         return "Add ANTHROPIC_API_KEY to .env and restart the stack."
-    if choice.provider == AMPERSAND:
-        return "Add AMPERSAND_API_KEY to .env and restart the stack."
-    return f"Sign prime-agent in to {choice.provider} (see the README)."
+    return None
 
 
 class Picks:
     """The models you picked: `agent` (plans, briefs, and messages with photos or a canvas) and `tutor` (what new
-    tutoring chats start on). Saved in data/models.json; a pick config.yaml no longer offers falls back to Claude."""
+    tutoring chats start on). Saved in data/models.json. Removed picks revert to the configured defaults."""
 
     def __init__(self, path: Path, config: AgentConfig):
         self.path = path
@@ -120,7 +121,7 @@ class Picks:
     @property
     def tutor(self) -> str:
         pick = find(self.config, self._saved.get("tutor"))
-        return pick.id if pick else self.agent
+        return pick.id if pick else self.config.tutor or self.agent
 
     def set(self, agent: str | None = None, tutor: str | None = None) -> None:
         if agent is not None:

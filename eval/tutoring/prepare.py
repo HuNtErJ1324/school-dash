@@ -28,7 +28,7 @@ DATASET = "allenai/tutormoments-preview"
 DATASET_REVISION = "3bb0c104d65e29facffca7ba864ef10fa22d0e78"  # 2026-10-01
 DATA_FILES = ["moments.jsonl", "moments.manifest.json", "moments.schema.json"]
 MODE = "dashboard"  # our prompt, beside the paper's plain and scaffolding_rigor
-# The tutor as the dashboard runs it: Opus 5.5 at medium effort (prime-agent's --thinking medium).
+# Keep the replay model fixed across changes to the dashboard's tutor and prompts.
 ARM = "claude-opus-5-5-medium"
 ARM_SPEC = "{ model: claude-opus-5-5, thinking: { type: adaptive }, effort: medium, condition: medium }"
 

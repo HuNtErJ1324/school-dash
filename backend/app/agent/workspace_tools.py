@@ -219,3 +219,126 @@ def save_brief(item_id, markdown, minutes=None, resources=()):
     _queue({"op": "brief", "item_id": int(item_id), "markdown": str(markdown).strip(),
             "minutes": int(minutes) if minutes is not None else None, "resources": _resources(resources)})
     return f"Saved: the brief for item {item_id}."
+
+
+# -- the concept map (AGENTS.md, "The concept map") ------------------------------------------------------------
+
+_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
+_STATUSES = ("taught", "shown", "shaky")
+_EVIDENCE = ("probe", "teach", "practice", "review")
+
+
+def _course_id(course):
+    """A course's id from its id or code ("cse410", "CSE 410"); None for no course."""
+    if course in (None, ""):
+        return None
+    want = _norm(course)
+    with closing(db()) as c:
+        for cid, code in c.execute("SELECT id, code FROM courses"):
+            if want in (_norm(cid), _norm(code or "")):
+                return cid
+    raise ValueError(f"no course {course!r}: use a code from context.json's courses")
+
+
+def _map():
+    """Every idea on the map, with its course's id."""
+    with closing(db()) as c:
+        try:
+            rows = c.execute(
+                "SELECT k.key, co.code, k.course_id, k.title, k.detail, k.requires, k.status, k.covered, k.evidence, "
+                "k.updated_at FROM concepts k LEFT JOIN courses co ON co.id = k.course_id ORDER BY k.course_id, k.id"
+            ).fetchall()
+        except sqlite3.OperationalError:  # a snapshot from before the map
+            return []
+    return [
+        {"key": key, "course": code, "course_id": course_id, "title": title, "detail": detail,
+         "requires": json.loads(requires or "[]"), "status": status, "covered": covered,
+         "evidence": json.loads(evidence or "[]"), "updated": updated}
+        for key, code, course_id, title, detail, requires, status, covered, evidence, updated in rows
+    ]
+
+
+def concepts(course=None):
+    """The concept map: dicts with key, course, title, detail, requires (keys), status, covered, evidence (oldest
+    first) and updated. With `course` (an id or code), only that course's ideas."""
+    cid = _course_id(course) if course else None
+    return [{k: v for k, v in c.items() if k != "course_id"} for c in _map() if not course or c["course_id"] == cid]
+
+
+def _queued_keys(cid):
+    """Keys saved earlier in this request: the snapshot shows them only from the next request on."""
+    keys = set()
+    if not os.path.isdir(OUTBOX):
+        return keys
+    for name in os.listdir(OUTBOX):
+        if not name.endswith(".jsonl"):
+            continue
+        with open(os.path.join(OUTBOX, name), encoding="utf-8") as f:
+            for line in f:
+                op = json.loads(line)
+                if op.get("op") == "concepts" and op.get("course") == cid:
+                    keys.update(c["key"] for c in op.get("concepts") or [])
+    return keys
+
+
+def _evidence(e):
+    if not isinstance(e, dict):
+        raise ValueError('evidence is a dict: {"kind": "practice", "correct": True, "confidence": 70, "note": "..."}')
+    kind = e.get("kind", "teach")
+    if kind not in _EVIDENCE:
+        raise ValueError(f"evidence kind {kind!r}: one of {', '.join(_EVIDENCE)}")
+    confidence = e.get("confidence")
+    if confidence is not None and not 0 <= int(confidence) <= 100:
+        raise ValueError("confidence is the student's 0-100 from the card")
+    correct = e.get("correct")
+    independent = e.get("independent")
+    if any(v is not None and not isinstance(v, bool) for v in (correct, independent)):
+        raise ValueError("correct and independent must be booleans or None")
+    return {"kind": kind, "correct": correct, **({"independent": independent} if independent is not None else {}),
+            "confidence": None if confidence is None else int(confidence), "note": str(e.get("note") or "")[:600] or None}
+
+
+def save_concepts(course, concepts):
+    """Add ideas to a course's concept map, or update them by key (see AGENTS.md for the fields). `course` is an
+    id or code, or None for ideas outside any course."""
+    cid = _course_id(course)
+    if isinstance(concepts, dict):
+        concepts = [concepts]
+    if not isinstance(concepts, list) or not concepts:
+        raise ValueError("concepts must be a non-empty list of dicts")
+    known = {c["key"] for c in _map() if c["course_id"] == cid} | _queued_keys(cid)
+    keys = known | {str(c.get("key") or "").strip().lower() for c in concepts if isinstance(c, dict)}
+    clean = []
+    for c in concepts:
+        if not isinstance(c, dict):
+            raise ValueError("each concept is a dict with a key")
+        key = str(c.get("key") or "").strip().lower()
+        if not _KEY.match(key):
+            raise ValueError(f"key {key!r}: lowercase letters, digits and dashes, like 'tlb-caches-translations'")
+        out = {"key": key}
+        title = " ".join(str(c.get("title") or "").split())
+        if title:
+            out["title"] = title[:200]
+        elif key not in known:
+            raise ValueError(f"{key!r} is new to the map, so it needs a title: the idea as a short claim")
+        if c.get("detail") is not None:
+            out["detail"] = str(c["detail"]).strip()[:1500] or None
+        if c.get("requires") is not None:
+            requires = [str(r).strip().lower() for r in c["requires"]]
+            missing = [r for r in requires if r not in keys]
+            if missing:
+                raise ValueError(f"{key!r} requires {missing}, which aren't on the map: save them too, in this call")
+            out["requires"] = [r for r in dict.fromkeys(requires) if r != key]
+        if c.get("status") is not None:
+            if c["status"] not in _STATUSES:
+                raise ValueError(f"status {c['status']!r}: one of {', '.join(_STATUSES)}")
+            out["status"] = c["status"]
+        if c.get("covered") is not None:
+            out["covered"] = str(c["covered"]).strip()[:500] or None
+        evidence = c.get("evidence")
+        if evidence is not None:
+            out["evidence"] = [_evidence(e) for e in (evidence if isinstance(evidence, list) else [evidence])]
+        clean.append(out)
+    _queue({"op": "concepts", "course": cid, "concepts": clean})
+    new = sum(c["key"] not in known for c in clean)
+    return f"Saved: {len(clean)} ideas on the {course or 'general'} map ({new} new)."

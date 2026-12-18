@@ -6,10 +6,12 @@ import type { ExcalidrawElement, OrderedExcalidrawElement } from "@excalidraw/ex
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-import { api, canvasFileUrl, type CanvasData, type CanvasSnapshot, type Message } from "../api";
+import { api, canvasFileUrl, type Answers, type CanvasData, type CanvasSnapshot, type Message } from "../api";
 import { Composer, MessageList } from "../agent/Chat";
 import { useAgent, useConversation } from "../agent/hooks";
 import { Markdown } from "../agent/Markdown";
+import { tutorProblem } from "../agent/Models";
+import { type DiagramAsker } from "../agent/Viz";
 import { courseStyle } from "../courses";
 import { useAllCourses } from "../hooks";
 import { CloseIcon } from "../ui/icons";
@@ -117,7 +119,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
   const messages = conv.data?.messages ?? [];
   const answering = messages.at(-1)?.status === "running";
   const busy = sending || answering || ask.isPending;
-  const agentReady = !agent.data || agent.data.ready;
+  const modelProblem = tutorProblem(agent.data, conv.data?.model, true);
   const course = courses.data?.find((c) => c.id === canvas.course_id) ?? null;
 
   const { touch } = saver;
@@ -156,9 +158,9 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
     });
   }, [conv.data, ready, touch, showProblem]);
 
-  const send = async (kind: "help" | "chat", text = ""): Promise<boolean> => {
+  const send = async (kind: "help" | "chat", text = "", answers?: Answers): Promise<boolean> => {
     const ex = excalidraw.current;
-    if (!ex || busy) return false;
+    if (!ex || busy || modelProblem) return false;
     setSending(true);
     try {
       const shot = await snapshot(ex);
@@ -171,7 +173,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
         const note: [number, number] = [Math.round(NOTE.width * frame.scale), Math.round(NOTE.height * frame.scale)];
         snap = { id: photo.id, width: photo.width, height: photo.height, note };
       }
-      const c = await ask.mutateAsync({ kind, text, snapshot: snap });
+      const c = await ask.mutateAsync({ kind, text, snapshot: snap, answers });
       setConvId(c.id);
       saver.flush();
       return true;
@@ -224,8 +226,8 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                   type="button"
                   className="pill-button canvas-help"
                   aria-label={busy ? "The tutor is thinking" : "Help from the tutor"} // Excalidraw has its own Help (shortcuts)
-                  disabled={busy || !agentReady}
-                  title={agentReady ? "The tutor looks at the whole canvas and adds a hint" : (agent.data?.problem ?? undefined)}
+                  disabled={busy || !!modelProblem}
+                  title={modelProblem ?? "The tutor looks at the whole canvas and adds a hint"}
                   onClick={() => void send("help")}
                 >
                   {busy ? "Thinking…" : "Help"}
@@ -276,10 +278,11 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                 <CloseIcon />
               </button>
             </header>
-            <ChatMessages messages={messages} />
+            <ChatMessages messages={messages} model={conv.data?.model}
+              ask={{ ask: (text, answers) => send("chat", text, answers), busy: busy || !!modelProblem }} />
             <div className="canvas-chat-composer">
-              {!agentReady ? (
-                <p className="quiet">{agent.data?.problem ?? "The agent isn't set up."}</p>
+              {modelProblem ? (
+                <p className="quiet">{modelProblem}</p>
               ) : (
                 <>
                   {!busy && messages.length > 0 && (
@@ -292,6 +295,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
                     </div>
                   )}
                   <Composer
+                    draftKey={convId === null ? `canvas:${canvas.id}` : `conversation:${convId}`}
                     placeholder={session.placeholder}
                     label="Your message"
                     busy={busy}
@@ -307,7 +311,7 @@ function Board({ canvas, initial, session }: { canvas: CanvasData; initial: Exca
   );
 }
 
-function ChatMessages({ messages }: { messages: Message[] }) {
+function ChatMessages({ messages, model, ask }: { messages: Message[]; model?: string | null; ask: DiagramAsker }) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" }); // braces: browsers now return a promise from it
@@ -315,7 +319,7 @@ function ChatMessages({ messages }: { messages: Message[] }) {
   return (
     <div className="canvas-chat-messages">
       {messages.length ? (
-        <MessageList messages={messages} />
+        <MessageList messages={messages} model={model} ask={ask} />
       ) : (
         <p className="quiet">Press Help when you're stuck, or ask here. The tutor sees the whole canvas each time.</p>
       )}

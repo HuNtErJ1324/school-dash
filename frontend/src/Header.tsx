@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { api, type SourceStatus } from "./api";
+import { ModelsMenu } from "./agent/Models";
 import { useNow, useSources, useTimezone } from "./hooks";
 import { CookieLine } from "./Logins";
 import { useQuarter } from "./quarter";
@@ -33,6 +34,7 @@ export function Header({ page, editing, onToggleEditing }: {
       </nav>
       <div className="masthead-actions">
         <SyncStatus now={now} />
+        <ModelsMenu />
         {page === "board" && (
           <button
             type="button"

@@ -77,14 +77,25 @@ def test_workspace_has_instructions_tools_and_models(workspace):
         assert action in agents
     assert "a boxed note is one of them, not the default" in agents
     # Diagrams come unasked, in the chat or on the canvas, and Ampersand (which can't draw) isn't told to.
-    assert "## Diagrams\nDraw without being asked." in agents and "- Diagrams: when you explain something" in agents
+    assert "## Diagrams\nDraw without being asked, and make the diagram something" in agents
+    assert "- Diagrams: when you explain something" in agents
+    # Interactive by default (a still picture is the exception), and built to be driven on a phone as well.
+    assert "Make it interactive by default" in agents and "A still picture is often all it takes" not in agents
+    for way in ("Step through a process", "Vary a parameter", "Drag the geometry", "Predict, then see"):
+        assert f"  - {way}:" in agents
+    assert "`touch-action: none` on what they drag" in agents and "keeps its state" in agents
+    # Seen whole beside the chat, without scrolling inside the frame, in the dashboard's font.
+    assert "under\n  about 520 px tall" in agents and "`max-height: 340px` on an SVG" in agents
+    assert "don't set a `font` or `font-family` of your own" in agents
     assert "Diagrams:" not in prompts._tutoring_guide() and "Write math in LaTeX" in prompts._tutoring_guide()
     assert (workspace / "school.py").exists() and (workspace / "notes").is_dir()
     models = json.loads(Path(runner.HOME, ".prime", "agent", "models.json").read_text())
     opus = next(m for m in models["providers"]["anthropic"]["models"] if m["id"] == "claude-opus-5-5")
     assert opus["cost"] == {"input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5}  # or every run looks free
     # prime-agent's own ChatGPT list is older than the menu's models, so they're added to it.
-    assert [m["id"] for m in models["providers"]["openai-codex"]["models"]] == ["gpt-6.2-astra", "gpt-6.2-sol"]
+    codex = models["providers"]["openai-codex"]["models"]
+    assert [m["id"] for m in codex] == ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"]
+    assert "image" in codex[0]["input"] and codex[0]["reasoning"]
 
 
 def test_every_call_says_assignments_get_the_same_help():
@@ -92,7 +103,7 @@ def test_every_call_says_assignments_get_the_same_help():
     tz = ZoneInfo("America/Los_Angeles")
     system = prompts.system(datetime(2026, 11, 1, 9, tzinfo=tz), tz)
     assert "get the same help as practice material, even where earlier messages in a session say otherwise" in system
-    assert "draw the diagram without being asked" in system
+    assert "draw the diagram without being asked, and make it interactive" in system
     assert "integrity" not in system
 
 
@@ -566,12 +577,16 @@ def test_photos_in_tutoring_sessions(client):
     assert too_many.status_code == 422
 
 
-def test_explain_sessions_start_from_what_the_student_knows():
+def test_explain_sessions_probe_then_plan_then_teach():
     from app.agent.prompts import chat_prompt
 
     first = chat_prompt("Page tables", None, LA, first=True, mode="explain", course="CSE 410")
-    assert first.startswith("[Tutoring session: Explain (course CSE 410)]\nHelp me understand this.")
-    assert "finding out what I already know" in first and "step by step" not in first
+    assert first.startswith("[Tutoring session: Explain (course CSE 410)]\nTeach me this in three phases")
+    # Probe from the map with quick cards, agree a roadmap, then a step at a time: predict, explain, check.
+    assert "1. Probe:" in first and "Check the course's concept map" in first and "multiple-choice question cards" in first
+    assert "2. Plan:" in first and "Wait for me to take it or change it." in first
+    assert "3. Teach:" in first and "asking me to predict" in first and "a case you didn't walk me through" in first
+    assert first.endswith("\n\nPage tables")
 
 
 def png(width: int = 40, height: int = 30, color: str = "white") -> bytes:
@@ -675,3 +690,174 @@ def test_a_tutor_session_can_open_a_canvas(client):
     assert client.get(f"/api/canvases/{canvas['id']}/files/f").status_code == 404
     assert client.put(f"/api/canvases/{canvas['id']}/scene", json={"elements": []}).status_code == 404
     assert not (client.app.state.canvases_dir / str(canvas["id"])).exists()
+
+
+# -- question cards, the concept map and Practice (after LearnHarness) ------------------------------------------
+
+
+def test_tools_save_and_read_the_concept_map(workspace):
+    from app.db import make_engine, make_sessionmaker
+    from app.migrate import upgrade
+    from app.models import Concept, Course
+
+    engine = make_engine(workspace / "data" / "dashboard.db")
+    upgrade(engine)
+    now = datetime.now(timezone.utc)
+    with make_sessionmaker(engine).begin() as s:
+        s.add(Course(id="cse410", code="CSE 410", links={}))
+        s.flush()
+        s.add(Concept(course_id="cse410", key="paging", title="Pages map to frames", requires=[], evidence=[],
+                      status="shown", created_at=now, updated_at=now))  # fmt: skip
+    engine.dispose()
+    tools = load_tools(workspace)
+
+    assert [(c["key"], c["course"], c["status"]) for c in tools.concepts("CSE 410")] == [("paging", "CSE 410", "shown")]
+    assert tools.concepts("cse410") == tools.concepts()
+    with pytest.raises(ValueError, match="no course"):
+        tools.concepts("CSE 999")
+    with pytest.raises(ValueError, match="lowercase letters"):
+        tools.save_concepts("CSE 410", [{"key": "The TLB", "title": "x"}])
+    with pytest.raises(ValueError, match="needs a title"):
+        tools.save_concepts("CSE 410", [{"key": "tlb"}])
+    with pytest.raises(ValueError, match="aren't on the map"):
+        tools.save_concepts("CSE 410", [{"key": "tlb", "title": "The TLB caches translations", "requires": ["caches"]}])
+    with pytest.raises(ValueError, match="status"):
+        tools.save_concepts("CSE 410", [{"key": "paging", "status": "mastered"}])
+    with pytest.raises(ValueError, match="confidence"):
+        tools.save_concepts("CSE 410", [{"key": "paging", "evidence": {"kind": "probe", "confidence": 140}}])
+
+    said = tools.save_concepts("cse410", [
+        {"key": "tlb", "title": "The TLB caches  recent translations", "requires": ["paging", "paging", "tlb"],
+         "evidence": {"kind": "probe", "correct": False, "confidence": 80, "note": "thinks it caches pages"}},
+        {"key": "paging", "status": "shown"},  # already on the map: no title needed
+    ])  # fmt: skip
+    assert said == "Saved: 2 ideas on the cse410 map (1 new)."
+    # A later call in the same request can build on what the earlier one saved, before the snapshot has it.
+    assert "(1 new)" in tools.save_concepts("CSE 410", [{"key": "shootdown", "title": "Unmapping needs a TLB shootdown",
+                                                         "requires": ["tlb"]}])  # fmt: skip
+    ops = [json.loads(line) for f in (workspace / "outbox").iterdir() for line in f.read_text().splitlines()]
+    assert ops[0]["op"] == "concepts" and ops[0]["course"] == "cse410"
+    tlb = ops[0]["concepts"][0]
+    assert tlb["title"] == "The TLB caches recent translations" and tlb["requires"] == ["paging"]
+    assert tlb["evidence"] == [{"kind": "probe", "correct": False, "confidence": 80, "note": "thinks it caches pages"}]
+    assert ops[0]["concepts"][1] == {"key": "paging", "status": "shown"}
+
+
+def test_answers_to_question_cards(client):
+    card = '```check\n{"question": "What does the TLB cache?", "choices": ["Pages", "Translations"]}\n```'
+    client.fake.script = lambda thread, prompt: AgentReply(text=f"Quick check first.\n\n{card}")
+    conv = client.post("/api/conversations", json={"text": "TLBs", "course_id": "cse410", "mode": "explain"}).json()
+    done = wait(client, f"/api/conversations/{conv['id']}", lambda c: c["messages"][-1]["status"] != "running")
+    asked = done["messages"][1]["id"]
+
+    answers = {"message_id": asked, "reading": "Is the TLB per core?", "cards": [
+        {"index": 0, "question": "What does the TLB cache?", "choice": 1, "answer": "Translations",
+         "thinking": "It skips the page-table walk", "confidence": 70},
+    ]}  # fmt: skip
+    sent = client.post(f"/api/conversations/{conv['id']}/messages", json={"answers": answers})
+    assert sent.status_code == 202, sent.text
+    done = wait(client, f"/api/conversations/{conv['id']}", lambda c: len(c["messages"]) == 4 and c["messages"][-1]["status"] != "running")
+    mine = done["messages"][2]
+    assert mine["answers"]["cards"][0]["confidence"] == 70 and mine["answers"]["message_id"] == asked
+    assert mine["text"] == client.fake.asked[1][1] == (
+        "[My answers to your questions]\n"
+        "1. What does the TLB cache?\n"
+        "   Answer: (B) Translations\n"
+        "   My thinking: It skips the page-table walk\n"
+        "   How sure I am: 70%\n"
+        "While reading I thought: Is the TLB per core?"
+    )
+
+    # Taking a roadmap, with a word typed beside it.
+    road = {"message_id": done["messages"][3]["id"], "roadmap": {"accepted": True}}
+    client.post(f"/api/conversations/{conv['id']}/messages", json={"answers": road, "text": "Go slowly on step 2."})
+    wait(client, f"/api/conversations/{conv['id']}", lambda c: len(c["messages"]) == 6 and c["messages"][-1]["status"] != "running")
+    assert client.fake.asked[2][1] == "[On your roadmap: let's go with it.]\n\nGo slowly on step 2."
+
+    # Answers go to a message of this session's tutor, one per card, and a message says something.
+    post = lambda body: client.post(f"/api/conversations/{conv['id']}/messages", json=body).status_code  # noqa: E731
+    assert post({"answers": {"message_id": done["messages"][0]["id"], "roadmap": {"accepted": True}}}) == 422
+    assert post({"answers": {"message_id": asked, "cards": [answers["cards"][0]] * 2}}) == 422
+    assert post({"answers": {"message_id": asked, "cards": [{**answers["cards"][0], "confidence": 101}]}}) == 422
+    assert post({"text": "  "}) == 422
+
+
+def test_the_tutor_keeps_a_concept_map(client):
+    replies = iter([
+        AgentReply(text="Probe.", ops=[{"op": "concepts", "course": "cse410", "concepts": [
+            {"key": "paging", "title": "Pages map to frames", "status": "shown",
+             "evidence": [{"kind": "probe", "correct": True, "confidence": 90}]},
+            {"key": "tlb", "title": "The TLB caches translations", "requires": ["paging"],
+             "evidence": [{"kind": "probe", "correct": False, "confidence": 80, "note": "thinks it caches pages"}]},
+        ]}]),
+        AgentReply(text="Step 1 shown.", ops=[{"op": "concepts", "course": "cse410", "concepts": [
+            {"key": "tlb", "status": "shown", "covered": "[OSPP §8.3](doc:17#page=420)",
+             "evidence": [{"kind": "teach", "correct": True, "confidence": 60}, {"kind": "nonsense"}]},
+        ]}]),
+    ])  # fmt: skip
+    client.fake.script = lambda thread, prompt: next(replies)
+    conv = client.post("/api/conversations", json={"text": "TLBs", "course_id": "cse410", "mode": "explain"}).json()
+    wait(client, f"/api/conversations/{conv['id']}", lambda c: c["messages"][-1]["status"] != "running")
+    ideas = client.get("/api/concepts", params={"course_id": "cse410"}).json()
+    assert [(c["key"], c["status"], c["requires"]) for c in ideas] == [("paging", "shown", []), ("tlb", "shaky", ["paging"])]
+    assert ideas[1]["review"]["reason"] == "confident_miss"
+    assert ideas[1]["evidence"][0]["confidence"] == 80 and ideas[1]["evidence"][0]["session"] == conv["id"]
+
+    client.post(f"/api/conversations/{conv['id']}/messages", json={"text": "Next"})
+    wait(client, f"/api/conversations/{conv['id']}", lambda c: len(c["messages"]) == 4 and c["messages"][-1]["status"] != "running")
+    tlb = client.get("/api/concepts").json()[1]
+    assert (tlb["status"], tlb["title"], tlb["covered"]) == ("shown", "The TLB caches translations", "[OSPP §8.3](doc:17#page=420)")
+    assert [e["kind"] for e in tlb["evidence"]] == ["probe", "teach"]  # the one that didn't fit is dropped
+
+    # You can overrule the tutor, or take an idea off the map (and out of what builds on it).
+    assert client.patch(f"/api/concepts/{tlb['id']}", json={"status": "shaky"}).json()["status"] == "shaky"
+    assert client.patch(f"/api/concepts/{tlb['id']}", json={"status": "mastered"}).status_code == 422
+    paging = client.get("/api/concepts").json()[0]
+    assert client.delete(f"/api/concepts/{paging['id']}").status_code == 204
+    assert [(c["key"], c["requires"]) for c in client.get("/api/concepts").json()] == [("tlb", [])]
+    assert client.delete(f"/api/concepts/{paging['id']}").status_code == 404
+    assert client.get("/api/concepts", params={"course_id": "general"}).json() == []
+
+
+def test_practice_starts_from_ideas_on_the_map(client):
+    from app.models import Concept
+
+    now = datetime.now(timezone.utc)
+    with client.app.state.Session.begin() as s:
+        s.add(Concept(course_id="cse410", key="tlb", title="The TLB caches translations", requires=["paging"],
+                      status="shaky", evidence=[{"kind": "probe", "correct": False, "confidence": 80}],
+                      created_at=now, updated_at=now))  # fmt: skip
+        s.flush()
+        tlb = s.scalars(select(Concept.id)).one()
+    client.fake.script = lambda thread, prompt: AgentReply(text="Problem 1.")
+    conv = client.post("/api/conversations", json={"text": "Practice: TLBs", "mode": "practice", "concept_ids": [tlb]}).json()
+    assert (conv["mode"], conv["course_id"], conv["concept_ids"]) == ("practice", "cse410", [tlb])  # the idea's course
+    wait(client, f"/api/conversations/{conv['id']}", lambda c: c["messages"][-1]["status"] != "running")
+    first = client.fake.asked[0][1]
+    assert first.startswith("[Tutoring session: Practice (course CSE 410)]\nGive me practice. One problem per turn")
+    assert "how many ideas a problem combines" in first and "how unfamiliar its cues are" in first
+    assert "No hints unless I ask" in first and "save the result to the concept map" in first
+    assert ("Ideas I picked from the concept map to work on:\n- `tlb` [shaky] The TLB caches translations "
+            "(builds on paging); last probe: wrong at 80% sure\n\nPractice: TLBs") in first
+    assert [c["concept_ids"] for c in client.get("/api/conversations").json()] == [[tlb]]
+    bad = client.post("/api/conversations", json={"text": "x", "mode": "practice", "concept_ids": [99999]})
+    assert bad.status_code == 422
+
+
+def test_another_model_reads_cards_as_text():
+    from app.models import Message
+
+    card = '```check\n{"question": "Which is cached?", "choices": ["Pages", "Translations"]}\n```'
+    road = '```roadmap\n{"goal": "TLB misses", "steps": [{"title": "Paging"}, {"title": "The TLB"}], "at": 2}\n```'
+    text = prompts.transcript([Message(role="assistant", status="ready", text=f"Check.\n{card}\n{road}", model=None)])
+    assert "[Question card] Which is cached?\n  (A) Pages\n  (B) Translations" in text
+    assert "[Roadmap to TLB misses, at step 2: Paging → The TLB]" in text and "```" not in text
+
+
+def test_agents_md_explains_cards_and_the_map(workspace):
+    agents = (workspace / "AGENTS.md").read_text(encoding="utf-8")
+    assert "### Question cards" in agents and "a fenced `check` block" in agents and "fenced `roadmap` block" in agents
+    assert "Read the thinking before the answer" in agents and "A confident miss might be a slip" in agents
+    assert "Include `independent` on every judged attempt" in agents
+    assert "### The concept map" in agents and "`school.save_concepts(course, concepts)`" in agents
+    assert "Status follows what they did, not what you taught" in agents

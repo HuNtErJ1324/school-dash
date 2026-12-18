@@ -186,9 +186,11 @@ class Conversation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str]
     item_id: Mapped[int | None]  # asked from an item's menu, or the item a tutoring session is about
+    document_id: Mapped[int | None]  # selected study source, if started from a library document
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id"))
-    mode: Mapped[str] = mapped_column(default="ask")  # ask, explain, quiz, review (see agent/prompts.py)
+    mode: Mapped[str] = mapped_column(default="ask")  # ask, explain, practice, review, quiz (see agent/prompts.py)
     model: Mapped[str | None]  # "provider/model" it answers with (agent/choices.py); None: the tutor pick
+    concept_ids: Mapped[list[int] | None] = mapped_column(JSON)  # the map's ideas a Practice session started on
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
@@ -206,6 +208,8 @@ class Message(Base):
     photos: Mapped[list[str] | None] = mapped_column(JSON)  # ids of attached photos (see uploads.py)
     # Sent from a session's canvas: what the student did (help, chat) and the snapshot of the canvas sent with it.
     canvas: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Answers to the question cards in a tutor's reply (agent/schemas.py Answers); `text` is the same, written out.
+    answers: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error: Mapped[str | None]
     model: Mapped[str | None]  # an answer's: the "provider/model" that wrote it
     cost: Mapped[float | None]
@@ -224,6 +228,28 @@ class Canvas(Base):
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
     scene: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # {"elements": [...], "appState": {...}}
     state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the page's own: replies drawn, snapshot frames
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class Concept(Base):
+    """An idea on a course's concept map, as the tutor saves it (school.save_concepts): a short claim, the ideas it
+    builds on, and what the student has shown about it. The status follows what they did on their own, not what
+    they were taught, and `evidence` keeps how each check went, with how sure they were."""
+
+    __tablename__ = "concepts"
+    __table_args__ = (Index("ix_concepts_course", "course_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id"))  # None: not tied to a course
+    key: Mapped[str]  # the tutor's slug for it, unique within its course: "tlb-caches-translations"
+    title: Mapped[str]  # the idea as a short claim
+    detail: Mapped[str | None]  # the reasoning that ties it to what it builds on
+    requires: Mapped[list[str]] = mapped_column(JSON, default=list)  # keys of the ideas it builds on
+    status: Mapped[str] = mapped_column(default="taught")  # taught, shown, shaky
+    covered: Mapped[str | None]  # where the course covers it: markdown with a doc: link
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # oldest first (schemas.Evidence)
+    conversation_id: Mapped[int | None]  # the session that last changed it; sessions can be deleted, so no key
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 

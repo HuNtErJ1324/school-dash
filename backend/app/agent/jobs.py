@@ -16,15 +16,20 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from .. import quarters
 from ..config import AppConfig
 from ..grades import course_grades
-from ..models import Brief, Conversation, Course, Document, Item, Message, Plan
+from ..models import Brief, Concept, Conversation, Course, Document, Item, Message, Plan
 from ..views import ItemOut, live_items, merged_items
 from . import prompts
-from .choices import AMPERSAND, Picks, available, choices, engine, find, why_not
+from .assessments import collect_results
+from .choices import AMPERSAND, Picks, choices, engine, find, problem
 from .client import AgentClient, AgentError, AgentReply
 from .context import is_open, items_between, latest_plans, ready_briefs, write_snapshot
-from .schemas import PlanTask, Resource
+from .review import next_review, updated_status
+from .schemas import Answers, Evidence, PlanTask, Resource
+
+MAX_EVIDENCE = 30  # tests kept per idea on the map, newest
 
 log = logging.getLogger(__name__)
 BRIEF_KINDS = {"assignment", "exam"}
@@ -120,11 +125,12 @@ class Assistant:
                 s.scalar(select(func.coalesce(func.sum(m.cost), 0)).where(m.created_at >= start)) or 0
                 for m in (Plan, Brief, Message)
             )  # fmt: skip
-        models = [
-            {"id": c.id, "label": c.label, "text_only": c.text_only, "available": available(c, health),
-             "problem": None if available(c, health) else why_not(c)}
-            for c in choices(self.config.agent)
-        ]  # fmt: skip
+        models = []
+        for c in choices(self.config.agent):
+            error = problem(health, self.config.agent.backup, c.id)
+            fallback = self.config.agent.backup if not error and c.provider == "anthropic" and not health.get("api_key") else None
+            models.append({"id": c.id, "label": c.label, "text_only": c.text_only,
+                           "available": error is None, "problem": error, "fallback": fallback})  # fmt: skip
         ampersand = any(m["available"] and m["id"].startswith(AMPERSAND + "/") for m in models)
         return {
             "enabled": self.client.enabled,
@@ -189,8 +195,20 @@ class Assistant:
                 t["title"] for p in s.scalars(select(Plan).where(Plan.date == plan.date, Plan.status == "ready"))
                 for t in p.tasks if t.get("done")
             ]  # fmt: skip
-            prompt = prompts.plan_prompt(self.now(), self.tz, self.config.planner, items, set(ready_briefs(s)), grades,
-                                         previous, list(dict.fromkeys(done_today)), plan.note)  # fmt: skip
+            now = self.now()
+            today = now.astimezone(self.tz).date()
+            terms = quarters.course_terms(s, self.tz)
+            current = quarters.current(terms, today)
+            active = {r.course_id for r in rows if terms.get(r.course_id) == current}
+            due = []
+            for idea in s.scalars(select(Concept).where(Concept.course_id.in_(active))):
+                review = next_review(idea, self.tz)
+                if review.due_on <= today:
+                    line = f"{courses[idea.course_id].code} · {review.reason} · {idea.title}"
+                    due.append((review.priority, review.due_on, idea.id, line))
+            prompt = prompts.plan_prompt(now, self.tz, self.config.planner, items, set(ready_briefs(s)), grades,
+                                         previous, list(dict.fromkeys(done_today)), plan.note,
+                                         [line for *_, line in sorted(due)[:6]])  # fmt: skip
             return plan.date, prompt
 
     def _finish_plan(self, plan_id: int, reply: AgentReply) -> None:
@@ -310,18 +328,42 @@ class Assistant:
     def start_conversation(
         self, text: str, item_id: int | None, course_id: str | None = None, mode: str = "ask",
         photos: list[str] | None = None, canvas: dict[str, Any] | None = None, model: str | None = None,
+        concept_ids: list[int] | None = None, document_id: int | None = None,
     ) -> int:  # fmt: skip
-        """Start a conversation on `model`, the tutor pick by default."""
+        """Start a conversation on `model`, the tutor pick by default. A Practice session can start on ideas from
+        the concept map (`concept_ids`), which then also say its course."""
         if model is not None and find(self.config.agent, model) is None:
             raise ValueError(f"{model!r} isn't one of the models in config.yaml")
         model = model or self.picks.tutor
         now = self.now()
         with self.Session.begin() as s:
-            if item_id is not None and course_id is None:
+            if document_id is not None:
+                doc = s.get(Document, document_id)
+                if doc is None or doc.removed_at is not None:
+                    raise ValueError("that document is no longer in the library")
+                if item_id is not None or (course_id and course_id != doc.course_id):
+                    raise ValueError("choose a single study source from this course")
+                course_id = doc.course_id
+            if item_id is not None:
                 item = self.item(s, item_id)
-                course_id = item.course.id if item and item.course else None
+                if item is None:
+                    raise ValueError("that item is no longer on the dashboard")
+                if item.course:
+                    if course_id and course_id != item.course.id:
+                        raise ValueError("choose an item from this course")
+                    course_id = item.course.id
+            if concept_ids:
+                found = s.scalars(select(Concept).where(Concept.id.in_(concept_ids))).all()
+                if len(found) != len(set(concept_ids)):
+                    raise ValueError("an idea with that id isn't on the map")
+                if course_id is None and document_id is None:
+                    course_id = found[0].course_id
+                if any(c.course_id != course_id for c in found):
+                    raise ValueError("choose ideas from a single course")
             conv = Conversation(title=" ".join(text.split())[:80], item_id=item_id, course_id=course_id, mode=mode,
-                                model=model, created_at=now, updated_at=now)  # fmt: skip
+                                document_id=document_id,
+                                model=model, concept_ids=list(dict.fromkeys(concept_ids)) if concept_ids else None,
+                                created_at=now, updated_at=now)  # fmt: skip
             s.add(conv)
             s.flush()
             conv_id = conv.id
@@ -329,8 +371,11 @@ class Assistant:
         return conv_id
 
     def add_message(
-        self, conv_id: int, text: str, photos: list[str] | None = None, canvas: dict[str, Any] | None = None
-    ) -> int:
+        self, conv_id: int, text: str, photos: list[str] | None = None, canvas: dict[str, Any] | None = None,
+        answers: Answers | None = None,
+    ) -> int:  # fmt: skip
+        """Add the student's message and start the answer. Answers to the cards in a tutor's message come as
+        `answers`, written out as the message's text (with any `text` typed beside them after it)."""
         now = self.now()
         with self.Session.begin() as s:
             conv = s.get(Conversation, conv_id)
@@ -338,14 +383,22 @@ class Assistant:
                 raise LookupError(f"no conversation {conv_id}")
             if s.scalar(select(Message.id).where(Message.conversation_id == conv_id, Message.status == "running")):
                 raise RuntimeError("The agent is still answering the last message.")
+            if answers is not None:
+                asked = s.get(Message, answers.message_id)
+                if asked is None or asked.conversation_id != conv_id or asked.role != "assistant":
+                    raise ValueError("those answers aren't to a message of this session's tutor")
+                text = "\n\n".join(t for t in (prompts.answers_text(answers), text.strip()) if t)
+            if not text.strip():
+                raise ValueError("the message is empty")
             s.add(Message(conversation_id=conv_id, role="user", status="ready", text=text, photos=photos or None,
-                          canvas=canvas, created_at=now))  # fmt: skip
+                          canvas=canvas, answers=answers.model_dump() if answers else None,
+                          created_at=now))  # fmt: skip
             answer = Message(conversation_id=conv_id, role="assistant", status="running", text="", created_at=now)
             s.add(answer)
             conv.updated_at = now
             s.flush()
             answer_id = answer.id
-        self._spawn(self.run_answer(answer_id))
+        self._spawn(self.run_answer(answer_id, now))
         return answer_id
 
     def set_model(self, conv_id: int, model: str) -> None:
@@ -366,10 +419,12 @@ class Assistant:
             return self.picks.agent
         return choice.id
 
-    async def run_answer(self, message_id: int) -> None:
+    async def run_answer(self, message_id: int, created_at: datetime) -> None:
         try:
             with self.Session() as s:
                 answer = s.get(Message, message_id)
+                if answer is None or answer.created_at != created_at:
+                    return
                 conv = s.get(Conversation, answer.conversation_id)
                 history = s.scalars(
                     select(Message).where(Message.conversation_id == conv.id, Message.id < message_id).order_by(Message.id)
@@ -387,28 +442,98 @@ class Assistant:
                 item = self.item(s, conv.item_id) if conv.item_id else None
                 course = s.get(Course, conv.course_id) if conv.course_id else None
                 code = course.code if course else None
-                if side == AMPERSAND:
+                source = s.get(Document, conv.document_id) if conv.document_id is not None else None
+                if source and (source.removed_at is not None or source.course_id != conv.course_id):
+                    source = None
+                selected = conv.concept_ids or []
+                found = s.scalars(select(Concept).where(Concept.id.in_(selected), Concept.course_id == conv.course_id))
+                by_id = {c.id: c for c in found}
+                focus = [by_id[k] for k in selected if k in by_id]
+                if side != "prime":
+                    ideas = s.scalars(select(Concept).where(Concept.course_id == conv.course_id)).all()
                     instructions = prompts.ampersand_instructions(self.now(), self.tz, conv.mode, course, item,
-                                                                  self._notes(code), self._docs(s, item))  # fmt: skip
+                                                                  self._notes(code), self._docs(s, item, source), ideas,
+                                                                  focus)  # fmt: skip
                     # Ampersand's chats don't wait behind plans: they don't use the workspace or its snapshot.
                     asking = self.client.ask(f"chat:{conv.id}", last.text, instructions, model=model,
                                              history=prompts.transcript(before), catch_up=prompts.handover(gap, False))  # fmt: skip
                 else:
                     text = prompts.handover(gap, first) + last.text
+                    if first and source:
+                        text = (f"[Study source: library doc {source.id}. Read it with school.read before "
+                                "asking questions. Cite the relevant page after the student tries. If unavailable, "
+                                "ask for an excerpt.]\n\n" + text)
                     if last.canvas:  # from the session's canvas, open beside its chat
-                        prompt = prompts.session_canvas_prompt(text, last.canvas, item, self.tz, first, conv.mode, code)
+                        prompt = prompts.session_canvas_prompt(text, last.canvas, item, self.tz, first, conv.mode, code,
+                                                               focus)  # fmt: skip
                     else:
-                        prompt = prompts.chat_prompt(text, item, self.tz, first=first, mode=conv.mode, course=code)
+                        prompt = prompts.chat_prompt(text, item, self.tz, first=first, mode=conv.mode, course=code,
+                                                     focus=focus)  # fmt: skip
                         prompt = prompts.with_photos(prompt, last.photos or [])
                     asking = self._ask(f"chat:{conv.id}", prompt, model)
             reply = await asking
+            if side != "prime":
+                collect_results(reply, conv, last, {c.key for c in ideas}, {c.key for c in focus})
             with self.Session.begin() as s:
-                self._save_briefs(s, reply)
+                # A session may have been deleted and the id reused while waiting for the tutor.
                 answer = s.get(Message, message_id)
+                if answer is None or answer.created_at != created_at or answer.conversation_id != conv.id:
+                    return
+                self._save_briefs(s, reply)
+                self._save_concepts(s, reply, s.get(Conversation, conv.id))
                 answer.text, answer.cost, answer.status = reply.text or "(no answer)", reply.cost, "ready"
                 answer.model = reply.model or model
         except Exception as e:
-            self._fail(Message, message_id, e)
+            self._fail(Message, message_id, e, created_at)
+
+    def _save_concepts(self, s: Session, reply: AgentReply, conv: Conversation | None) -> None:
+        """Store what the agent saved to the concept map (school.save_concepts), adding new ideas and updating
+        others by key. school.py checked the fields; this keeps what still fits if it changed under it."""
+        ops = [op for op in reply.ops if op.get("op") == "concepts"]
+        if not ops:
+            return
+        now = self.now()
+        courses = set(s.scalars(select(Course.id)))
+        for op in ops:
+            course_id = op.get("course")
+            if conv and conv.course_id and course_id != conv.course_id:
+                log.warning("ignoring concept changes outside the session's course")
+                continue
+            if course_id is not None and course_id not in courses:
+                log.warning("the agent saved ideas for unknown course %s", course_id)
+                continue
+            rows = s.scalars(select(Concept).where(
+                Concept.course_id.is_(None) if course_id is None else Concept.course_id == course_id
+            )).all()  # fmt: skip
+            by_key = {k.key: k for k in rows}
+            for c in op.get("concepts") or []:
+                key = str(c.get("key") or "")
+                row = by_key.get(key)
+                if row is None:
+                    if not key or not c.get("title"):
+                        continue
+                    row = Concept(course_id=course_id, key=key, title=c["title"], requires=[], evidence=[],
+                                  status="taught", created_at=now)  # fmt: skip
+                    s.add(row)
+                    by_key[key] = row
+                for field in ("title", "detail", "covered"):
+                    if field in c:
+                        setattr(row, field, c[field])
+                if "requires" in c:
+                    row.requires = [str(r) for r in c["requires"] if r != key]
+                tests = []
+                for e in c.get("evidence") or []:
+                    try:
+                        tests.append(Evidence.model_validate(e).model_copy(
+                            update={"at": now, "session": conv.id if conv else None}
+                        ).model_dump(mode="json"))  # fmt: skip
+                    except ValidationError:
+                        log.warning("the agent saved evidence that doesn't fit: %s", e)
+                if tests:
+                    row.evidence = [*row.evidence, *tests][-MAX_EVIDENCE:]  # a new list, so the JSON column is saved
+                row.status = updated_status(row.status, c.get("status"), tests)
+                row.conversation_id = conv.id if conv else row.conversation_id
+                row.updated_at = now
 
     def _notes(self, course_code: str | None) -> str:
         """The agent's notes on this student for a course (notes/<course>.md in its workspace), if it has any."""
@@ -420,15 +545,19 @@ class Assistant:
                 return path.read_text(encoding="utf-8", errors="replace")
         return ""
 
-    def _docs(self, s: Session, item: ItemOut | None) -> list[tuple[Document, str]]:
-        """The text of the library documents tied to an item (its spec, its description), to send Ampersand."""
-        if item is None:
+    def _docs(self, s: Session, item: ItemOut | None, source: Document | None = None) -> list[tuple[Document, str]]:
+        """Only the selected document or documents tied to the selected item, for Ampersand."""
+        if source is not None:
+            match = Document.id == source.id
+        elif item is not None:
+            ids = s.scalars(select(Item.source_id).where(or_(Item.id == item.id, Item.group_id == item.id))).all()
+            match = Document.item_source_id.in_(ids)
+            if item.course:
+                match &= Document.course_id == item.course.id
+        else:
             return []
-        ids = s.scalars(select(Item.source_id).where(or_(Item.id == item.id, Item.group_id == item.id))).all()
         docs = s.scalars(
-            select(Document).where(
-                Document.item_source_id.in_(ids), Document.removed_at.is_(None), Document.text_path.is_not(None)
-            )
+            select(Document).where(match, Document.removed_at.is_(None), Document.text_path.is_not(None))
         ).all()  # fmt: skip
         out = []
         for d in docs:
@@ -475,13 +604,14 @@ class Assistant:
             self.next_morning_at = self.next_morning()
             await asyncio.sleep(max(1.0, (self.next_morning_at - self.now()).total_seconds()))
 
-    def _fail(self, model: type[Plan] | type[Brief] | type[Message], row_id: int, e: Exception) -> None:
+    def _fail(self, model: type[Plan] | type[Brief] | type[Message], row_id: int, e: Exception,
+              created_at: datetime | None = None) -> None:
         if not isinstance(e, AgentError):
             log.exception("agent job failed")
         message = str(e) if isinstance(e, AgentError) else f"{type(e).__name__}: {e}"
         with self.Session.begin() as s:
             row = s.get(model, row_id)
-            if row is not None:
+            if row is not None and (created_at is None or row.created_at == created_at):
                 row.status, row.error = "error", message
                 if hasattr(row, "finished_at"):
                     row.finished_at = self.now()
@@ -493,19 +623,3 @@ def _record(row: Plan | Brief, reply: AgentReply, now: datetime) -> None:
 
 def usable(health: dict[str, Any], backup: str = "", model: str | None = None) -> bool:
     return problem(health, backup, model) is None
-
-
-def problem(health: dict[str, Any], backup: str = "", model: str | None = None) -> str | None:
-    """What stops the agent answering with `model` (the plans pick; Claude when None), or None."""
-    if not health.get("ok"):
-        return health.get("error") or "The agent container isn't answering."
-    if not health.get("prime_agent"):
-        return "prime-agent isn't installed in the agent container: set PRIME_AGENT_DIR in .env."
-    provider = (model or "anthropic/").split("/")[0]
-    if provider != "anthropic":
-        if provider not in (health.get("logins") or []):
-            return f"prime-agent isn't signed in to {provider}: see the README, or pick Claude in the Models menu."
-        return None
-    if not health.get("api_key") and not (backup and backup.split("/")[0] in (health.get("logins") or [])):
-        return "Add your Claude API key to .env as ANTHROPIC_API_KEY, then restart the stack."
-    return None

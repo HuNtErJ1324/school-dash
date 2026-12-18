@@ -166,6 +166,7 @@ export interface ModelChoice {
   text_only: boolean; // chats only: no library, photos or plans (Ampersand's tutor)
   available: boolean; // it has its key or login
   problem: string | null; // what to set up when it isn't available
+  fallback: string | null;
 }
 
 export interface AgentStatus {
@@ -251,6 +252,7 @@ export interface Message {
   text: string;
   photos: string[]; // ids of attached photos: photoUrl(id)
   canvas: CanvasMessage | null; // sent from a session's canvas
+  answers: Answers | null; // a reply to the question cards in a tutor's message
   error: string | null;
   model: string | null; // an answer's: the "provider/model" that wrote it
   cost: number | null;
@@ -273,8 +275,56 @@ export interface Photo {
 
 export const photoUrl = (id: string) => `/api/uploads/${id}`;
 
-/** How a tutoring session runs (backend/app/agent/prompts.py MODES). "ask" is a plain question. */
-export type TutorMode = "ask" | "explain" | "quiz" | "review";
+/** The student's answer to one question card (a ```check block; agent/cards.tsx). */
+export interface CardAnswer {
+  index: number; // which of the message's cards, in order
+  question: string;
+  choice: number | null; // the picked choice, for multiple choice
+  answer: string; // the picked choice's text, or what they wrote; "" skipped it
+  thinking: string;
+  confidence: number | null; // 0-100: their chance of being right, as they judge it
+}
+
+/** A reply to the cards (and roadmap) in one of the tutor's messages (backend/app/agent/schemas.py Answers). */
+export interface Answers {
+  message_id: number;
+  cards: CardAnswer[];
+  roadmap: { accepted: boolean; note: string } | null;
+  reading: string; // what they thought while reading the reply
+}
+
+/** How a tutoring session runs (backend/app/agent/prompts.py MODES). "quiz" is a short check from memory. */
+export type TutorMode = "ask" | "explain" | "practice" | "review" | "quiz";
+
+export type ConceptStatus = "taught" | "shown" | "shaky";
+
+/** One test of an idea on the map: how it went, and how sure the student was. */
+export interface Evidence {
+  kind: "probe" | "teach" | "practice" | "review";
+  correct: boolean | null;
+  independent: boolean | null;
+  confidence: number | null;
+  note: string | null;
+  at: string | null;
+  session: number | null; // the conversation
+}
+
+/** An idea on a course's concept map, as the tutor saved it (backend/app/models.py Concept). */
+export interface Concept {
+  id: number;
+  course_id: string | null;
+  key: string;
+  title: string; // a short claim
+  detail: string | null;
+  requires: string[]; // keys of the ideas it builds on
+  status: ConceptStatus;
+  covered: string | null; // markdown: where the course covers it
+  evidence: Evidence[]; // oldest first
+  review: { due_on: string; reason: "confident_miss" | "retry" | "assisted" | "first_check" | "recall" };
+  conversation_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface Conversation {
   id: number;
@@ -284,16 +334,19 @@ export interface Conversation {
   mode: TutorMode;
   model: string | null; // "provider/model" it answers with
   canvas_id: number | null; // the canvas a Tutor session opened beside its chat
+  concept_ids: number[]; // the map's ideas a Practice session started on
   created_at: string;
   updated_at: string;
   messages: Message[];
 }
 
 export interface ConversationStart {
+  documentId?: number;
   itemId?: number | null;
   courseId?: string | null;
   mode?: TutorMode;
   model?: string | null; // the tutor pick if not given
+  conceptIds?: number[]; // ideas from the map, for Practice
 }
 
 export interface LibraryDoc {
@@ -425,6 +478,8 @@ export const api = {
   saveBoard: (name: string, board: SavedBoard) => request<SavedBoard>("PUT", `/api/boards/${name}`, { body: board }),
 
   agent: () => request<AgentStatus>("GET", "/api/agent"),
+  setModels: (picks: { tutor?: string; agent?: string }) =>
+    request<AgentStatus>("PUT", "/api/agent/models", { body: picks }),
   todayPlan: () => request<TodayPlan>("GET", "/api/plans/today"),
   makePlan: (note: string) => request<Plan>("POST", "/api/plans", { body: { note } }),
   setTaskDone: (planId: number, index: number, done: boolean) =>
@@ -434,15 +489,28 @@ export const api = {
   writeBrief: (itemId: number) => request<Brief>("POST", `/api/items/${itemId}/brief`),
   conversations: () => request<Conversation[]>("GET", "/api/conversations"),
   conversation: (id: number) => request<Conversation>("GET", `/api/conversations/${id}`),
-  startConversation: (text: string, { itemId, courseId, mode = "ask", model }: ConversationStart = {}, photos: string[] = []) =>
+  startConversation: (
+    text: string,
+    { itemId, documentId, courseId, mode = "ask", model, conceptIds = [] }: ConversationStart = {},
+    photos: string[] = [],
+  ) =>
     request<Conversation>("POST", "/api/conversations", {
-      body: { text, item_id: itemId ?? null, course_id: courseId ?? null, mode, photos, model: model ?? null },
+      body: {
+        text,
+        item_id: itemId ?? null,
+        document_id: documentId ?? null,
+        course_id: courseId ?? null,
+        mode,
+        photos,
+        model: model ?? null,
+        concept_ids: conceptIds,
+      },
     }),
   /** Switch a conversation to another model from its next message on. */
   setConversationModel: (id: number, model: string) =>
     request<Conversation>("PATCH", `/api/conversations/${id}`, { body: { model } }),
-  sendMessage: (id: number, text: string, photos: string[] = []) =>
-    request<Conversation>("POST", `/api/conversations/${id}/messages`, { body: { text, photos } }),
+  sendMessage: (id: number, text: string, photos: string[] = [], answers: Answers | null = null) =>
+    request<Conversation>("POST", `/api/conversations/${id}/messages`, { body: { text, photos, answers } }),
   uploadPhoto: (file: File) => {
     const form = new FormData();
     form.set("file", file);
@@ -455,8 +523,15 @@ export const api = {
   saveCanvasScene: (id: number, body: { elements: unknown[]; appState: Record<string, unknown>; state: Record<string, unknown> }) =>
     request<void>("PUT", `/api/canvases/${id}/scene`, { body }),
   saveCanvasFile: (id: number, fileId: string, blob: Blob) => request<unknown>("PUT", canvasFileUrl(id, fileId), { body: blob }),
-  askCanvas: (id: number, body: { kind: CanvasAskKind; text?: string; snapshot?: CanvasSnapshot }) =>
+  askCanvas: (id: number, body: { kind: CanvasAskKind; text?: string; snapshot?: CanvasSnapshot; answers?: Answers }) =>
     request<Conversation>("POST", `/api/canvases/${id}/ask`, { body }),
+
+  /** The concept map: every course's ideas, or one course's ("general": those outside any course). */
+  concepts: (courseId?: string) =>
+    request<Concept[]>("GET", "/api/concepts", { params: new URLSearchParams(courseId ? { course_id: courseId } : {}) }),
+  setConceptStatus: (id: number, status: ConceptStatus) =>
+    request<Concept>("PATCH", `/api/concepts/${id}`, { body: { status } }),
+  deleteConcept: (id: number) => request<void>("DELETE", `/api/concepts/${id}`),
 
   library: () => request<Library>("GET", "/api/library"),
   syncLibrary: () => request<{ running: boolean }>("POST", "/api/library/sync"),

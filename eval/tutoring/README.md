@@ -18,8 +18,9 @@ judge what the tutor did. Three numbers come out, all higher-is-better:
 
 It compares three tutor prompts on the same model and moments: the paper's `plain` baseline, its
 `scaffolding_rigor` prompt, and `dashboard`, which is the "dial" section of our agent's AGENTS.md
-(`backend/app/agent/runner.py`), as deployed, in the paper's tutor framing. The tutor is Opus 5.5 at
-medium effort, as the dashboard runs it.
+(`backend/app/agent/runner.py`) in the paper's tutor framing. For comparison with past runs,
+the replay keeps Opus 5.5 at medium effort. Its results apply to that model. The dashboard
+defaults to GPT-6.3 Astra and also offers &Tutor.
 
 ## Running it
 

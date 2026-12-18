@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import {
   api,
+  type Answers,
+  type ConceptStatus,
   type Conversation,
   type ConversationStart,
   type Plan,
@@ -12,8 +15,11 @@ import {
 const POLL_MS = 2_500; // while the agent is working on something you're looking at
 const REFRESH_MS = 60_000;
 
-export function useAgent() {
-  return useQuery({ queryKey: ["agent"], queryFn: api.agent, refetchInterval: REFRESH_MS });
+/** The always-mounted header refreshes status for all consumers, including every library row. */
+export function useAgent({ poll = false } = {}) {
+  return useQuery({
+    queryKey: ["agent"], queryFn: api.agent, staleTime: REFRESH_MS, refetchInterval: poll ? REFRESH_MS : false,
+  });
 }
 
 /** Switch a conversation to another model from its next message on. */
@@ -104,20 +110,36 @@ export function useConversations() {
 const answering = (c: Conversation | undefined) => c?.messages.at(-1)?.status === "running";
 
 export function useConversation(id: number | null) {
-  return useQuery({
+  const client = useQueryClient();
+  const query = useQuery({
     queryKey: ["conversation", id],
     queryFn: () => api.conversation(id!),
     enabled: id !== null,
     refetchInterval: (q) => (answering(q.state.data) ? POLL_MS : false),
   });
+  const last = query.data?.messages.at(-1);
+  useEffect(() => {
+    if (last?.role === "assistant" && last.status === "ready") {
+      void client.invalidateQueries({ queryKey: ["concepts"] });
+    }
+  }, [client, last?.id, last?.role, last?.status]);
+  return query;
+}
+
+interface AskBody {
+  id: number | null;
+  text: string;
+  start?: ConversationStart;
+  photos?: string[];
+  answers?: Answers | null; // to the cards in one of the tutor's messages
 }
 
 /** Ask in a conversation, or start one (about an item, if given). Resolves to the conversation. */
 export function useAsk() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, text, start, photos = [] }: { id: number | null; text: string; start?: ConversationStart; photos?: string[] }) =>
-      id === null ? api.startConversation(text, start, photos) : api.sendMessage(id, text, photos),
+    mutationFn: ({ id, text, start, photos = [], answers = null }: AskBody) =>
+      id === null ? api.startConversation(text, start, photos) : api.sendMessage(id, text, photos, answers),
     onSuccess: (conv) => {
       client.setQueryData(["conversation", conv.id], conv);
       return client.invalidateQueries({ queryKey: ["conversations"] });
@@ -125,11 +147,32 @@ export function useAsk() {
   });
 }
 
+/** The concept map: every idea the tutor has saved, each course's together. */
+export function useConcepts() {
+  return useQuery({ queryKey: ["concepts"], queryFn: () => api.concepts(), refetchInterval: 5 * REFRESH_MS });
+}
+
+/** Set an idea's status yourself, or take it off the map. */
+export function useConceptChange() {
+  const client = useQueryClient();
+  const done = () => client.invalidateQueries({ queryKey: ["concepts"] });
+  return {
+    status: useMutation({
+      mutationFn: ({ id, status }: { id: number; status: ConceptStatus }) => api.setConceptStatus(id, status),
+      onSuccess: done,
+    }),
+    remove: useMutation({ mutationFn: (id: number) => api.deleteConcept(id), onSuccess: done }),
+  };
+}
+
 export function useDeleteConversation() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.deleteConversation(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["conversations"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["concepts"] });
+      return client.invalidateQueries({ queryKey: ["conversations"] });
+    },
   });
 }
 
