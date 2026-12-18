@@ -124,8 +124,18 @@ def _setup(settings: Settings) -> dict[str, Any]:
         # Where your config goes, as you'd write it: config/config.yaml beside docker-compose.yml.
         "config_path": "config/config.yaml" if settings.docker else str(settings.config_path),
         # The demo, with your own database beside it: a config.yaml from before config/ that needs moving there.
-        "returning": settings.demo and (settings.shared / "dashboard.db").is_file(),
+        "returning": _beside_your_data(settings),
     }
+
+
+def _beside_your_data(settings: Settings) -> bool:
+    """Whether it's the Docker demo, kept in data/demo, with your own dashboard's database in data/ (app.serve).
+    The demo run on its own (python -m app.demo) shares no folder: the database in its own is the demo's."""
+    shared = settings.shared_dir
+    return (
+        settings.demo and shared is not None and shared.resolve() != settings.data_dir.resolve()
+        and (shared / "dashboard.db").is_file()
+    )  # fmt: skip
 
 
 class QuarterOut(BaseModel):

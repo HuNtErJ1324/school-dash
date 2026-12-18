@@ -103,6 +103,14 @@ def test_the_demo_shares_the_agents_folders_and_says_its_a_demo(tmp_path):
         assert c.get("/api/meta").json()["setup"]["returning"] is True
 
 
+def test_the_demo_on_its_own_isnt_taken_for_your_dashboard(tmp_path):
+    # python -m app.demo: no folder shared with an agent, and the database in its own folder is the demo's.
+    with TestClient(demo.app(tmp_path / "demo", None, None)) as c:
+        meta = c.get("/api/meta").json()
+        assert (tmp_path / "demo" / "data" / "dashboard.db").is_file()
+        assert meta["demo"] is True and meta["setup"]["returning"] is False
+
+
 def test_your_own_dashboard_isnt_a_demo(tmp_path):
     (tmp_path / "config.yaml").write_text("sources: []\n")
     settings = Settings(config_path=tmp_path / "config.yaml", data_dir=tmp_path / "data", sync_on_start=False)
