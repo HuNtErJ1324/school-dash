@@ -29,7 +29,7 @@ plan, tutoring sessions, a concept map and a whiteboard partway through a proof.
 it reads none of your accounts. **Setup**, in the header, says what's connected and the next step for each part; the
 rest of this page is the same steps.
 
-<img src="docs/setup.webp" width="420" alt="The Setup sheet in the demo: your courses and the planner and tutor not set up yet, each with its steps, and the optional logins and Tailscale">
+<img src="docs/setup.webp" width="420" alt="The Setup sheet in the demo: your courses and the planner and tutor not set up yet, each with its steps, the time zone, and the optional logins and Tailscale">
 
 Two services come up: `app` (the dashboard, its scheduler and syncs) and `agent` (the planner and tutor,
 with prime-agent built in); a third, `tailscale`, only if you turn it on. Everything they keep is in `data/`,
