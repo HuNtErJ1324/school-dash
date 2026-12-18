@@ -38,8 +38,8 @@ class AgentClient:
         return self.url is not None
 
     async def health(self) -> dict[str, Any]:
-        """{"ok", "prime_agent", "api_key", "ampersand_key", "logins", "busy"} from the runner, or {"ok": False,
-        "error"}."""
+        """{"ok", "prime_agent", "api_key", "key_rejected", "ampersand_key", "logins", "busy"} from the runner, or
+        {"ok": False, "error"}."""
         if not self.url:
             return {"ok": False, "error": "No agent container: AGENT_URL isn't set."}
         try:

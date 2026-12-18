@@ -109,3 +109,12 @@ test("a source that isn't syncing, and an agent that isn't answering, need a fix
   assert.match(html, /Planner and tutorNeeds a fixThe agent container isn't answering/);
   assert.match(html, /docker compose logs agent/);
 });
+
+test("a key Claude rejected needs a fix, with the steps to a working one", () => {
+  const rejected = agent({ ready: false, problem: "Claude rejected the API key. Fix ANTHROPIC_API_KEY in .env, then run docker compose up -d." });
+  const html = text(render(h(ui.SetupDialog, { onClose() {} }), { m: meta({ demo: false }), a: rejected }));
+  assert.match(html, /Planner and tutorNeeds a fixClaude rejected the API key in \.env\./);
+  assert.match(html, /Check the key is still listed at platform\.claude\.com/);
+  assert.match(html, /ANTHROPIC_API_KEY=sk-ant-/);
+  assert.doesNotMatch(html, /Waiting for a Claude API key/);
+});

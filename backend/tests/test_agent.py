@@ -40,6 +40,7 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setenv("PRIME_AGENT_BIN", str(tmp_path / "prime-agent"))
     monkeypatch.setattr(runner, "_claude_out_until", 0.0)
+    monkeypatch.setattr(runner, "_key_rejected_at", 0.0)
     (tmp_path / "prime-agent").write_text("")
     runner.prepare_workspace()
     return ws
@@ -219,6 +220,44 @@ def test_the_log_has_a_line_for_each_request(workspace, monkeypatch, capsys):
     status, body = post("/ask", {"prompt": "no thread"})
     assert status == 500 and body["error"] == "KeyError: 'thread'"
     assert "Couldn't answer /ask: KeyError: 'thread'" in capsys.readouterr().out
+
+
+UNAUTHORIZED = '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'
+
+
+def test_a_rejected_key_shows_in_the_status_until_claude_takes_one(workspace, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, UNAUTHORIZED))
+    ask = {"thread": "chat:4", "prompt": "Hi", "system": "s", "model": "claude-opus-5-5"}
+    assert not runner.key_rejected()
+    status, body = post("/ask", ask)
+    assert status == 400 and body["error"].startswith("Claude rejected the API key. Fix ANTHROPIC_API_KEY in .env")
+    assert "Couldn't answer chat:4: Claude rejected the API key" in capsys.readouterr().out
+    # /health says so, and the dashboard shows it in place of "ready" until it's fixed.
+    assert runner.key_rejected()
+    health = {"ok": True, "prime_agent": True, "api_key": True, "key_rejected": runner.key_rejected(), "logins": []}
+    assert not usable(health) and problem(health).startswith("Claude rejected the API key. Fix ANTHROPIC_API_KEY")
+    # A one-off rejection doesn't hold Claude back for good.
+    monkeypatch.setattr(runner, "_key_rejected_at", clock.time() - runner.KEY_REJECTED_FOR - 1)
+    assert not runner.key_rejected()
+    # And an answer clears it at once.
+    monkeypatch.setattr(runner, "_key_rejected_at", clock.time())
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls))
+    status, body = post("/ask", ask)
+    assert status == 200 and body["text"] == "From claude-opus-5-5." and not runner.key_rejected()
+
+
+def test_other_failures_dont_count_as_a_rejected_key(workspace, monkeypatch):
+    calls = []
+    # A request id with 401 in it isn't a 401.
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, "529 Overloaded (request req_0114012)"))
+    status, body = post("/ask", {"thread": "plan:2026-12-01", "prompt": "p", "system": "s", "model": "claude-opus-5-5"})
+    assert status == 400 and "Overloaded" in body["error"] and not runner.key_rejected()
+    # A key without access to something isn't a key Claude turned down: it says what Claude said.
+    forbidden = '403 {"type":"error","error":{"type":"permission_error","message":"Your API key lacks permission"}}'
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, forbidden))
+    status, body = post("/ask", {"thread": "chat:5", "prompt": "p", "system": "s", "model": "claude-opus-5-5"})
+    assert status == 400 and "permission_error" in body["error"] and not runner.key_rejected()
 
 
 def test_ask_needs_an_api_key(workspace, monkeypatch):
@@ -526,12 +565,19 @@ def test_agent_problems_show_up_on_the_job(client):
     from app.agent.client import AgentError
 
     def broken(thread, prompt):
-        raise AgentError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.")
+        raise AgentError("Claude rejected the API key. Fix ANTHROPIC_API_KEY in .env, then run docker compose up -d.")
 
     client.fake.script = broken
     client.post("/api/plans", json={})
     pending = wait(client, "/api/plans/today", lambda b: b["pending"] and b["pending"]["status"] == "error")["pending"]
     assert pending["error"].startswith("Claude rejected the API key")
+
+    # The runner remembers the rejection, so Setup and the model menus say so instead of "ready".
+    client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": True, "key_rejected": True}
+    status = client.get("/api/agent").json()
+    assert not status["ready"] and status["problem"].startswith("Claude rejected the API key. Fix ANTHROPIC_API_KEY")
+    claude = next(m for m in status["models"] if m["id"] == "anthropic/claude-opus-5-5")
+    assert not claude["available"] and claude["problem"] == status["problem"]
 
     client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": False}
     status = client.get("/api/agent").json()

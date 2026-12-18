@@ -99,6 +99,9 @@ def problem(health: dict[str, Any], backup: str = "", model: str | None = None) 
     if provider != "anthropic":
         if provider not in logins:
             return f"Sign prime-agent in to {provider} (see docs/agent.md)."
+    elif health.get("key_rejected"):
+        # Claude turned the key down lately (runner.key_rejected): no use sending more until it's fixed.
+        return "Claude rejected the API key. Fix ANTHROPIC_API_KEY in .env, then run docker compose up -d."
     elif not health.get("api_key") and not (backup and backup.split("/")[0] in logins):
         return "Add ANTHROPIC_API_KEY to .env, then run docker compose up -d."
     return None

@@ -318,17 +318,28 @@ function Agent({ status, failed, docker }: { status?: AgentStatus; failed: boole
   const label = status.models.find((m) => m.id === status.agent_model)?.label ?? status.agent_model;
   if (status.ready) return <Part name={name} state="done" status={`Ready, on ${label}. Pick models in Models.`} />;
   const keyless = status.problem?.includes("ANTHROPIC_API_KEY");
+  // Claude turned down the key in .env lately: the same steps fix it, with a key that works.
+  const rejected = keyless && status.problem?.includes("rejected");
   const away = status.problem?.includes("isn't answering");
+  const keys = (
+    <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">
+      platform.claude.com
+    </a>
+  );
   return (
-    <Part name={name} state={keyless ? "todo" : "problem"} status={keyless ? "Waiting for a Claude API key." : status.problem}>
+    <Part
+      name={name}
+      state={keyless && !rejected ? "todo" : "problem"}
+      status={rejected ? "Claude rejected the API key in .env." : keyless ? "Waiting for a Claude API key." : status.problem}
+    >
       {keyless ? (
         <ol>
           <li>
-            Make a key at{" "}
-            <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">
-              platform.claude.com
-            </a>{" "}
-            (API keys).
+            {rejected ? (
+              <>Check the key is still listed at {keys} (API keys) and copied whole, or make a new one.</>
+            ) : (
+              <>Make a key at {keys} (API keys).</>
+            )}
           </li>
           <li>
             Put it in <code>.env</code> (<code>cp .env.example .env</code> first if there's none):

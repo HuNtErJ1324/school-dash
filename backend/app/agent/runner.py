@@ -627,6 +627,19 @@ def _logins() -> list[str]:
 OUT_OF_CREDIT = re.compile(r"credit balance|purchase credits|usage limits", re.I)
 RETRY_CLAUDE = 1800  # s: once Claude is out of credit, how long the backup answers before Claude is tried again
 _claude_out_until = 0.0
+# What prime-agent says when Claude turns the key down: "401 ... authentication_error ... invalid x-api-key". (A 403,
+# a key without access to something, says so as it is.)
+KEY_REJECTED = re.compile(r"\b401\b|authentication|invalid x-api-key", re.I)
+# s: how long /health reports a rejected key. Meanwhile the dashboard says so in Setup and the model menus, and
+# doesn't offer Claude. A key fixed in .env clears it sooner (docker compose up -d starts a new agent); the time limit
+# is for a rejection that was a one-off.
+KEY_REJECTED_FOR = 600
+_key_rejected_at = 0.0
+
+
+def key_rejected() -> bool:
+    """Claude turned down this agent's API key lately, and hasn't taken it since."""
+    return bool(os.environ.get("ANTHROPIC_API_KEY")) and time.time() - _key_rejected_at < KEY_REJECTED_FOR
 
 
 def ask(
@@ -637,7 +650,7 @@ def ask(
     answers, or the backup ("provider/model", AgentConfig.backup) when Claude is out of credit or has no key, once
     prime-agent is signed in to the backup. With another `provider` (the dashboard's model menu), that one answers,
     with no backup."""
-    global _claude_out_until
+    global _claude_out_until, _key_rejected_at
     key = os.environ.get("ANTHROPIC_API_KEY")
     if provider != "anthropic":
         key, backup = None, f"{provider}/{model}"  # the backup's path, on purpose: a subscription, no fallback
@@ -673,14 +686,17 @@ def ask(
         res["ops"] = _take_outbox()
         res["seconds"] = round(time.time() - t0, 1)
         res["provider"] = provider
+    if provider == "anthropic" and (res["text"] or res["ops"]):
+        _key_rejected_at = 0.0  # it took the key
     if res["error"] and not res["text"] and not res["ops"]:
         e = res["error"]
         if provider != "anthropic" and provider not in _logins():
             raise RuntimeError(f"{provider}/{name} isn't signed in: see docs/agent.md.")
         if provider == "anthropic" and OUT_OF_CREDIT.search(e):
             raise RuntimeError("The Claude API is out of credit. Add credit, or set up a backup (agent.backup).")
-        if provider == "anthropic" and ("401" in e or "authentication" in e.lower() or "api key" in e.lower()):
-            raise RuntimeError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.")
+        if provider == "anthropic" and KEY_REJECTED.search(e):
+            _key_rejected_at = time.time()
+            raise RuntimeError("Claude rejected the API key. Fix ANTHROPIC_API_KEY in .env, then run docker compose up -d.")
         raise RuntimeError(f"prime-agent couldn't answer: {e[:300]}")
     return res
 
@@ -913,7 +929,7 @@ class _Handler(BaseHTTPRequestHandler):
             installed = bool(os.environ.get("PRIME_AGENT_BIN") and os.path.exists(os.environ["PRIME_AGENT_BIN"])
                              or shutil.which("prime-agent"))  # fmt: skip
             return self._json({"ok": True, "prime_agent": installed, "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
-                               "ampersand_key": bool(os.environ.get("AMPERSAND_API_KEY")),
+                               "key_rejected": key_rejected(), "ampersand_key": bool(os.environ.get("AMPERSAND_API_KEY")),
                                "logins": _logins(), "busy": _slot.locked()})  # fmt: skip
         if self.path == "/ampersand/balance":
             return self._json(ampersand_balance())
