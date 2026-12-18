@@ -95,7 +95,7 @@ class AgentConfig(BaseModel):
     tutor: str = Field("", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     thinking: str = "medium"  # prime-agent's --thinking level
     # "provider/model" that answers when the Claude API is out of credit (or has no key): openai-codex/... is
-    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (README). "" for none. It's also
+    # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (docs/agent.md). "" for none. It's also
     # in the dashboard's model menu, to use on purpose.
     backup: str = Field("openai-codex/gpt-6.2-sol", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     # More "provider/model"s for the model menu, to pick on purpose (they never stand in for Claude).
@@ -114,6 +114,7 @@ class PlannerConfig(BaseModel):
     notes: str = ""  # anything the planner should always know ("I work Tue/Thu 5-9pm")
     brief_days: float = 10  # write briefs for assignments due within this many days
     max_briefs: int = 4  # per morning, so a new quarter doesn't spend a lot at once
+    auto: bool = True  # make the plan and briefs each morning; false: only when you press Plan again (the demo)
 
 
 class AppConfig(BaseModel):
@@ -139,9 +140,18 @@ def load_config(path: Path) -> AppConfig:
 class Settings(BaseModel):
     config_path: Path = Path("config.yaml")
     data_dir: Path = Path("data")
+    # The folders the agent container also sees (its home and workspace, the database snapshot, the library and
+    # photos): data_dir's, except in the Docker demo, which keeps its database in data/demo and shares these.
+    shared_dir: Path | None = None
     static_dir: Path | None = None
     sync_on_start: bool = True
     agent_url: str | None = None  # the agent container's runner (docker compose sets http://agent:8790)
+    demo: bool = False  # made-up data (app.demo): the page says so, and how to start on your own
+    docker: bool = False  # in the Docker image, so setup steps are docker compose ones
+
+    @property
+    def shared(self) -> Path:
+        return self.shared_dir or self.data_dir
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -152,4 +162,5 @@ class Settings(BaseModel):
             static_dir=Path(static) if static else None,
             sync_on_start=os.environ.get("SYNC_ON_START", "1").lower() not in ("0", "false", "no"),
             agent_url=os.environ.get("AGENT_URL") or None,
+            docker=bool(os.environ.get("SCHOOL_DOCKER")),
         )

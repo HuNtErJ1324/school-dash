@@ -47,6 +47,9 @@ IMMUTABLE = "public, max-age=31536000, immutable"  # /assets/: every name there 
 REVALIDATE = "no-cache"  # index.html: asked for every time, so a deploy shows at once
 # The canvas's fonts, the diagrams' libraries, the icon: their names stay the same until a package changes them.
 STABLE = "public, max-age=604800, stale-while-revalidate=2592000"
+# What the agent container mounts (docker-compose.yml): its home and workspace, and read-only, the database snapshot,
+# the course library and the photos attached to messages.
+AGENT_FOLDERS = ("agent-home", "agent-workspace", "snapshot", "library", "uploads")
 
 
 def accepted_encodings(scope: Scope) -> set[str]:
@@ -147,9 +150,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # httpx logs every request URL at INFO, and feed URLs carry secrets.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
+    shared = settings.shared
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config = load_config(settings.config_path)
+        if settings.agent_url:
+            # The agent container's folders, made here so they're yours: Docker would make missing ones as root.
+            for name in AGENT_FOLDERS:
+                (shared / name).mkdir(parents=True, exist_ok=True)
         engine = make_engine(settings.data_dir / "dashboard.db")
         upgrade(engine)
         Session = make_sessionmaker(engine)
@@ -166,13 +175,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ctx = SourceContext(tz=ZoneInfo(config.timezone), http=http)
             scheduler = Scheduler(sources, lambda source: run_source(source, ctx, Session, live))
             canvas = next((s.config for s in sources if s.type == "canvas"), None)
-            library = Library(settings.data_dir / "library", Session)
+            library = Library(shared / "library", Session)
             library_sync = LibrarySync(library, config, http, Session, canvas, lambda: term_canvas_courses(Session, live))
             assistant = Assistant(
-                AgentClient(settings.agent_url, config.agent, http), Session, config,
-                db_path=settings.data_dir / "dashboard.db", snapshot_dir=settings.data_dir / "snapshot",
-                configured=lambda: live,
+                AgentClient(settings.agent_url, config.agent, http, namespace="demo:" if settings.demo else ""),
+                Session, config, db_path=settings.data_dir / "dashboard.db", snapshot_dir=shared / "snapshot",
+                configured=lambda: live, shared_dir=shared,
             )  # fmt: skip
+            app.state.settings = settings
             app.state.config = config
             app.state.Session = Session
             app.state.scheduler = scheduler
@@ -184,7 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.library_sync = library_sync
             app.state.assistant = assistant
             app.state.background = set()
-            app.state.uploads_dir = settings.data_dir / "uploads"
+            app.state.uploads_dir = shared / "uploads"
             app.state.canvases_dir = settings.data_dir / "canvases"
             if settings.sync_on_start:
                 scheduler.start()

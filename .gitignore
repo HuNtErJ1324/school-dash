@@ -1,6 +1,9 @@
 .env
 config.yaml
-data/
+config/config.yaml
+docker-compose.override.yml
+data/*
+!data/.gitkeep
 
 backend/.venv/
 __pycache__/

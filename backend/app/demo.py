@@ -3,11 +3,13 @@
 
     cd backend && python -m app.demo     # then open http://localhost:8765 (or run the frontend's npm run dev)
 
-Every course, deadline, grade and message is invented. It reads no .env and no config.yaml, makes no requests
-(the only source is the demo one), and runs without the agent, so the planner and tutor say they aren't set up.
-Its data goes to a temp folder that's deleted when you stop it with Ctrl+C; set SCHOOL_DEMO_DATA to keep it
-somewhere else (the demo refuses a folder that already holds other data). It serves frontend/dist if you've
-built it.
+Every course, deadline, grade and message is invented. It reads no .env and no config.yaml and makes no requests
+(the only source is the demo one). Without an agent the planner and tutor say they aren't set up; set AGENT_URL
+to a running agent runner and they work on the made-up data. Its data goes to a temp folder that's deleted when
+you stop it with Ctrl+C; set SCHOOL_DEMO_DATA to keep it somewhere else (the demo refuses a folder that already
+holds other data). It serves frontend/dist if you've built it (or STATIC_DIR), on HOST and PORT (127.0.0.1:8765).
+
+The Docker image runs it too, while there's no config/config.yaml (app.serve), keeping it in data/demo.
 """
 
 from __future__ import annotations
@@ -16,11 +18,13 @@ import json
 import os
 import shutil
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import uvicorn
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
 from .config import Settings, load_config
 from .courses import sync_config_courses
@@ -30,9 +34,10 @@ from .agent.prompts import answers_text
 from .agent.schemas import Answers
 from .models import Canvas, Concept, Conversation, Message, Plan
 
-TZ = "America/Los_Angeles"
-CONFIG = f"""# The demo: made-up courses only (see app/sources/demo.py).
-timezone: {TZ}
+CONFIG = """# The demo: made-up courses only (see app/sources/demo.py).
+timezone: {timezone}
+planner:
+  auto: false  # plans only when you ask: never spend on made-up courses unasked
 courses:
   - code: DEMO 101
     grading:
@@ -58,32 +63,66 @@ sources:
 STATIC = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
-def seed(config_path: Path, data_dir: Path) -> None:
-    """Today's plan and a tutoring session: what the agent would have made, written by hand."""
+def zone() -> str:
+    """The demo's time zone: TZ (docker-compose.yml passes yours on) if it names one, else Seattle's."""
+    name = os.environ.get("TZ", "")
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError):  # not a zone's name (ZoneInfoNotFoundError is a KeyError)
+        return "America/Los_Angeles"
+    return name
+
+
+def prepare(folder: Path) -> Path:
+    """The demo's config.yaml and data in `folder`, seeded the first time. A demo kept from an earlier day gets
+    today's plan again. Returns the config's path."""
+    data_dir = folder / "data"
+    fresh = not (data_dir / "dashboard.db").exists()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    config_path = folder / "config.yaml"
+    config_path.write_text(CONFIG.format(timezone=zone()), encoding="utf-8")
     engine = make_engine(data_dir / "dashboard.db")
     upgrade(engine)
     Session = make_sessionmaker(engine)
-    sync_config_courses(Session, load_config(config_path).courses)
+    config = load_config(config_path)
     now = datetime.now(timezone.utc)
-    today = now.astimezone(ZoneInfo(TZ)).date()
+    today = now.astimezone(ZoneInfo(config.timezone)).date()
+    if fresh:
+        sync_config_courses(Session, config.courses)
+        seed(Session, now, today)
+    else:
+        with Session.begin() as s:
+            if s.scalar(select(Plan.id).where(Plan.date == today.isoformat()).limit(1)) is None:
+                s.add(plan(now, today))
+    engine.dispose()
+    return config_path
+
+
+def plan(now: datetime, today: date) -> Plan:
+    """Today's plan, as the agent would have made it."""
+    return Plan(
+        date=today.isoformat(), status="ready", created_at=now, finished_at=now, model="demo",
+        summary="Problem set 3 is due tonight, so it comes first. Then a start on the shell lab while "
+                "Thursday's lecture is fresh.",
+        tasks=[
+            {"title": "Problem set 3: finish problems 4-6, then check each base case by hand", "minutes": 75,
+             "course": "DEMO 101", "when": "morning", "why": "Due tonight at 11:59pm.", "resources": []},
+            {"title": "Lab 2: read the spec and sketch how the shell parses a pipeline", "minutes": 60,
+             "course": "DEMO 202", "when": "afternoon", "resources": [],
+             "why": "Due tomorrow at 6pm, and the parser is the long part."},
+            {"title": "Midterm: redo two problems from last year's exam without notes", "minutes": 40,
+             "course": "DEMO 303", "when": "evening", "resources": [],
+             "why": "The midterm is in four days; this shows what to review first."},
+        ],
+        heads_up=["DEMO 303's midterm is on " + (today + timedelta(days=4)).strftime("%A") + ": start "
+                  "reviewing this weekend.", "Quiz 2 for DEMO 202 is marked missing."],
+    )  # fmt: skip
+
+
+def seed(Session: sessionmaker[Session], now: datetime, today: date) -> None:
+    """Today's plan and tutoring sessions: what the agent would have made, written by hand."""
     with Session.begin() as s:
-        s.add(Plan(
-            date=today.isoformat(), status="ready", created_at=now, finished_at=now, model="demo",
-            summary="Problem set 3 is due tonight, so it comes first. Then a start on the shell lab while "
-                    "Thursday's lecture is fresh.",
-            tasks=[
-                {"title": "Problem set 3: finish problems 4-6, then check each base case by hand", "minutes": 75,
-                 "course": "DEMO 101", "when": "morning", "why": "Due tonight at 11:59pm.", "resources": []},
-                {"title": "Lab 2: read the spec and sketch how the shell parses a pipeline", "minutes": 60,
-                 "course": "DEMO 202", "when": "afternoon", "resources": [],
-                 "why": "Due tomorrow at 6pm, and the parser is the long part."},
-                {"title": "Midterm: redo two problems from last year's exam without notes", "minutes": 40,
-                 "course": "DEMO 303", "when": "evening", "resources": [],
-                 "why": "The midterm is in four days; this shows what to review first."},
-            ],
-            heads_up=["DEMO 303's midterm is on " + (today + timedelta(days=4)).strftime("%A") + ": start "
-                      "reviewing this weekend.", "Quiz 2 for DEMO 202 is marked missing."],
-        ))  # fmt: skip
+        s.add(plan(now, today))
         conv = Conversation(title="Why does my recursive sum never stop?", mode="explain", course_id="demo101",
                             created_at=now - timedelta(minutes=20), updated_at=now - timedelta(minutes=5))  # fmt: skip
         s.add(conv)
@@ -104,7 +143,6 @@ def seed(config_path: Path, data_dir: Path) -> None:
                           created_at=now - timedelta(minutes=20 - 5 * i)))  # fmt: skip
         seed_canvas(s, now)
         seed_learning(s, now)
-    engine.dispose()
 
 
 # Colors as a canvas stores them: Excalidraw's dark mode inverts the drawing, so the student's ink shows
@@ -127,10 +165,13 @@ def seed_canvas(s, now: datetime) -> None:
                         created_at=now - timedelta(minutes=12), updated_at=now - timedelta(minutes=2))  # fmt: skip
     s.add(conv)
     s.flush()
+    problem = ("**Problem set 3, problem 5.** Prove by induction that for every $n \\ge 1$,\n\n"
+               "$$\n1 + 2 + \\cdots + n = \\frac{n(n+1)}{2}.\n$$")  # fmt: skip
+    pin = "\n\n```canvas\n" + json.dumps([{"problem": problem}]) + "\n```"  # pinned over the canvas (CardPin)
     turns = [
         ("user", "Let's do PS3 problem 5 on the canvas", {"kind": "chat"}),
         ("assistant", "It's pinned at the top: an induction proof. Start with the base case, and press Help "
-                      "when you want a nudge.", None),
+                      "when you want a nudge." + pin, None),
         ("user", "Help", {"kind": "help"}),
         ("assistant", "Your base case and the setup of the step are right. The last line is where it stalls: "
                       "look at the two terms you're adding. I left a note there.", None),
@@ -157,10 +198,8 @@ def seed_canvas(s, now: datetime) -> None:
          "points": [[0, 0], [-240, -12]], "strokeColor": INK, "strokeWidth": 2, "roughness": 0,
          "startArrowhead": None, "endArrowhead": "arrow", **mark},
     ]  # fmt: skip
-    problem = ("**Problem set 3, problem 5.** Prove by induction that for every $n \\ge 1$,\n\n"
-               "$$\n1 + 2 + \\cdots + n = \\frac{n(n+1)}{2}.\n$$")  # fmt: skip
     s.add(Canvas(title=conv.title, course_id="demo101", conversation_id=conv.id, scene={"elements": elements, "appState": VIEW},
-                 state={"applied": replies, "frames": {}, "problem": problem}, created_at=conv.created_at,
+                 state={"applied": replies, "frames": {}}, created_at=conv.created_at,
                  updated_at=conv.updated_at))  # fmt: skip
 
 
@@ -241,26 +280,33 @@ def seed_learning(s, now: datetime) -> None:
         asked = m.id
 
 
+def app(folder: Path, static_dir: Path | None, agent_url: str | None, shared_dir: Path | None = None):
+    """The demo kept in `folder`, as an app to serve. `shared_dir`: where the agent container's folders are, if
+    not in it."""
+    settings = Settings(config_path=prepare(folder), data_dir=folder / "data", shared_dir=shared_dir,
+                        static_dir=static_dir if static_dir and static_dir.is_dir() else None, sync_on_start=True,
+                        agent_url=agent_url, demo=True, docker=bool(os.environ.get("SCHOOL_DOCKER")))  # fmt: skip
+    from .main import create_app
+
+    return create_app(settings)
+
+
+def run(folder: Path, host: str, port: int, static_dir: Path | None, agent_url: str | None) -> None:
+    """Serve the demo kept in `folder`."""
+    uvicorn.run(app(folder, static_dir, agent_url), host=host, port=port)
+
+
 def main() -> None:
     chosen = os.environ.get("SCHOOL_DEMO_DATA")
     root = Path(chosen) if chosen else Path(tempfile.mkdtemp(prefix="school-demo-"))
     if chosen and root.exists() and any(p.name != "demo" for p in root.iterdir()):
         raise SystemExit(f"{root} already holds other data; point SCHOOL_DEMO_DATA at an empty folder.")
-    folder = root / "demo"
-    fresh = not folder.exists()
-    folder.mkdir(parents=True, exist_ok=True)
-    config_path = folder / "config.yaml"
-    config_path.write_text(CONFIG, encoding="utf-8")
-    if fresh:
-        seed(config_path, folder / "data")
-    settings = Settings(config_path=config_path, data_dir=folder / "data", sync_on_start=True,
-                        static_dir=STATIC if STATIC.is_dir() else None, agent_url=None)  # fmt: skip
-    from .main import create_app
-
-    print("The demo, on made-up data: http://localhost:8765" + ("" if STATIC.is_dir() else
+    static = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else STATIC
+    port = int(os.environ.get("PORT") or 8765)
+    print(f"The demo, on made-up data: http://localhost:{port}" + ("" if static.is_dir() else
           "  (build the frontend first, or run npm run dev in frontend/ and open http://localhost:5173)"))  # fmt: skip
     try:
-        uvicorn.run(create_app(settings), host="127.0.0.1", port=8765)
+        run(root / "demo", os.environ.get("HOST") or "127.0.0.1", port, static, os.environ.get("AGENT_URL") or None)
     finally:
         if not chosen:
             shutil.rmtree(root, ignore_errors=True)

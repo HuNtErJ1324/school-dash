@@ -1,52 +1,57 @@
-# Copy to config.yaml and edit. Secrets live in .env and are referenced as ${NAME}.
-# Restart the app after editing (docker compose restart app).
+# Copy to config/config.yaml and edit: cp config/config.example.yaml config/config.yaml. Secrets (the Canvas
+# feed's address, cookies) live in .env and are referenced as ${NAME}. After editing this file, run
+# docker compose restart app; after editing .env, docker compose up -d.
+#
+# Out of the box it reads your Canvas calendar feed (CANVAS_FEED_URL in .env). The commented entries below show
+# the other sources, and courses with links and grading weights.
 
-timezone: America/Los_Angeles
+timezone: America/Los_Angeles # yours, as a tz database name: America/New_York, Europe/London, ...
 # The quarter comes from Canvas, Gradescope and course-site addresses; pick another in the header.
 # Give a course `quarter: 27wi` here only when no source places it.
 
 # Courses to name, color or link. Sources also create any course they come across
-# (every Canvas course, for example), so list only the ones you want to customise.
-courses:
-  - code: CSE 410
-    color: "#2f6fd0"
-    links:
-      site: https://courses.cs.washington.edu/courses/cse410/26au/
-      gradescope: https://www.gradescope.com/courses/1400003
-      ed: https://edstem.org/us/courses/100001/discussion
-    # The syllabus's weights, for the Grades widget. Each graded item goes to the first
-    # category whose `match` (a regex, case-insensitive) fits its title, or whose name
-    # equals the source's own grouping (a Canvas assignment group). Without `match`, the
-    # name is used: "Labs" matches "Lab 3". `drop_lowest: N` drops the N lowest scores.
-    grading:
-      categories:
-        - name: Design Docs
-          weight: 5
-          match: \bdd\b|design doc
-        - name: Labs
-          weight: 40
-          match: \blab
-        - name: Problem Sets
-          weight: 15
-          match: pset|problem set
-        - name: Midterm
-          weight: 15
-        - name: Final
-          weight: 25
-          match: \bfinal\b
+# (every Canvas course, for example), so list only the ones you want to customise. For
+# the example below, delete the [] and the #s.
+courses: []
+#  - code: CSE 410
+#    color: "#2f6fd0"
+#    links:
+#      site: https://courses.cs.washington.edu/courses/cse410/26au/
+#      gradescope: https://www.gradescope.com/courses/1400003
+#      ed: https://edstem.org/us/courses/100001/discussion
+#    # The syllabus's weights, for the Grades widget. Each graded item goes to the first
+#    # category whose `match` (a regex, case-insensitive) fits its title, or whose name
+#    # equals the source's own grouping (a Canvas assignment group). Without `match`, the
+#    # name is used: "Labs" matches "Lab 3". `drop_lowest: N` drops the N lowest scores.
+#    grading:
+#      categories:
+#        - name: Design Docs
+#          weight: 5
+#          match: \bdd\b|design doc
+#        - name: Labs
+#          weight: 40
+#          match: \blab
+#        - name: Problem Sets
+#          weight: 15
+#          match: pset|problem set
+#        - name: Midterm
+#          weight: 15
+#        - name: Final
+#          weight: 25
+#          match: \bfinal\b
 
 # The agent: prime-agent in its own container, with your course library and dashboard data.
 # It makes the day's plan, writes assignment briefs and answers questions. Needs
-# ANTHROPIC_API_KEY and PRIME_AGENT_DIR in .env.
+# ANTHROPIC_API_KEY in .env.
 agent:
   model: claude-opus-5-5
   # What new Ask and Tutor chats start on, unless you picked another in Models. "" follows the plans model.
-  # With a ChatGPT Plus/Pro sign-in (README), for example:
+  # With a ChatGPT Plus/Pro sign-in (docs/agent.md), for example:
   # tutor: openai-codex/gpt-6.3-astra
   tutor: ""
   thinking: medium # prime-agent's --thinking level
   # Answers instead when the Claude API is out of credit (or there's no key), as "provider/model", once
-  # prime-agent is signed in to it. openai-codex/... is a ChatGPT Plus/Pro subscription (README). "" for none.
+  # prime-agent is signed in to it. openai-codex/... is a ChatGPT Plus/Pro subscription (docs/agent.md). "" for none.
   backup: openai-codex/gpt-6.2-sol
   # More "provider/model"s for the Models menu, picked on purpose only, for example:
   # extra: [openai-codex/gpt-6.3-astra, openai-codex/gpt-6.2-astra]
@@ -62,6 +67,7 @@ agent:
 
 # The day's plan, made every morning (and whenever you press Plan again).
 planner:
+  auto: true # false: plans and briefs only when you ask for them
   time: "06:30" # local time
   # Hours of focused work you usually have, by weekday (mon, tue, ... sun); `default` for the rest.
   hours: {default: 4, sat: 5, sun: 5}
@@ -87,23 +93,23 @@ sources:
   - type: canvas_feed
     url: ${CANVAS_FEED_URL}
 
-  # CSE 410's own calendar: lectures, sections, office hours and deadlines, from
+  # A UW CSE course's own calendar: lectures, sections, office hours and deadlines, from
   # calendar/subscribe.html on the course site. Change section-AA to your section.
-  - type: cse_calendar
-    name: cse410
-    course: CSE 410
-    base_url: https://courses.cs.washington.edu/courses/cse410/26au/calendar/
-    calendars: [lecture-A, oh, section-AA]
+  # - type: cse_calendar
+  #   name: cse410
+  #   course: CSE 410
+  #   base_url: https://courses.cs.washington.edu/courses/cse410/26au/calendar/
+  #   calendars: [lecture-A, oh, section-AA]
 
   # Gradescope: scores, submission status and exact due times, merged with the same
   # assignments from Canvas and course calendars. UW's Gradescope login is NetID-only,
   # so this reads your browser session: the Cookie header from a logged-in
   # gradescope.com tab, from .env or pasted into the dashboard, which asks for a fresh one
-  # when it stops syncing.
+  # when it stops syncing. With no cookie yet, the dashboard asks for one.
   # `course_map` fixes courses whose Gradescope short name isn't a course code.
-  - type: gradescope
-    cookie: ${GRADESCOPE_COOKIE}
-    # course_map: {1400002: CSE 311}
+  # - type: gradescope
+  #   cookie: ${GRADESCOPE_COOKIE}
+  #   course_map: {1400002: CSE 311}
 
   # Optional: the Canvas API, which adds scores, submitted/missing status and assignment
   # groups (the canvas_feed has none of those). UW doesn't issue API tokens, so this

@@ -26,10 +26,12 @@ class AgentReply:
 
 
 class AgentClient:
-    def __init__(self, url: str | None, config: AgentConfig, http: httpx.AsyncClient):
+    def __init__(self, url: str | None, config: AgentConfig, http: httpx.AsyncClient, namespace: str = ""):
         self.url = url.rstrip("/") if url else None
         self.config = config
         self.http = http
+        # Put before every thread name. The demo's are "demo:chat:3", so your own chat 3 never resumes its session.
+        self.namespace = namespace
 
     @property
     def enabled(self) -> bool:
@@ -65,7 +67,8 @@ class AgentClient:
         if not self.url:
             raise AgentError("No agent container: AGENT_URL isn't set.")
         provider, _, name = (model or f"anthropic/{self.config.model}").partition("/")
-        body: dict[str, Any] = {"thread": thread, "prompt": prompt, "system": system, "provider": provider, "model": name}
+        body: dict[str, Any] = {"thread": self.namespace + thread, "prompt": prompt, "system": system,
+                                "provider": provider, "model": name}  # fmt: skip
         if provider == AMPERSAND:
             body |= {"effort": self.config.ampersand_effort, "history": history, "catch_up": catch_up}
         else:
@@ -92,6 +95,6 @@ class AgentClient:
     async def reset(self, thread: str) -> None:
         if self.url:
             try:
-                await self.http.post(f"{self.url}/reset", json={"thread": thread}, timeout=10)
+                await self.http.post(f"{self.url}/reset", json={"thread": self.namespace + thread}, timeout=10)
             except httpx.HTTPError:
                 pass

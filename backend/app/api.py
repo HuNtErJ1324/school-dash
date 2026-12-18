@@ -12,6 +12,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import quarters
+from .config import Settings
 from .cookies import parse_cookie
 from .dedupe import regroup, same_work
 from .grades import CourseGrades, course_grades
@@ -108,8 +109,23 @@ def _current(request: Request, terms: dict[str, str]) -> str:
 @router.get("/meta")
 def meta(request: Request, s: SessionDep) -> dict[str, Any]:
     config = request.app.state.config
+    settings = request.app.state.settings
     current = _current(request, quarters.course_terms(s, _tz(request)))
-    return {"quarter": current, "timezone": config.timezone, "now": datetime.now(timezone.utc)}
+    return {
+        "quarter": current, "timezone": config.timezone, "now": datetime.now(timezone.utc),
+        "demo": settings.demo, "setup": _setup(settings),
+    }  # fmt: skip
+
+
+def _setup(settings: Settings) -> dict[str, Any]:
+    """What the setup panel needs that other endpoints don't say (sources: /api/sources; the agent: /api/agent)."""
+    return {
+        "docker": settings.docker,  # setup steps are docker compose ones
+        # Where your config goes, as you'd write it: config/config.yaml beside docker-compose.yml.
+        "config_path": "config/config.yaml" if settings.docker else str(settings.config_path),
+        # The demo, with your own database beside it: a config.yaml from before config/ that needs moving there.
+        "returning": settings.demo and (settings.shared / "dashboard.db").is_file(),
+    }
 
 
 class QuarterOut(BaseModel):

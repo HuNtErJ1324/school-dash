@@ -45,6 +45,7 @@ class Assistant:
         snapshot_dir: Path,
         configured: Callable[[], list[str]],
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        shared_dir: Path | None = None,  # the folders the agent container sees (Settings.shared_dir)
     ):
         self.client = client
         self.Session = Session
@@ -60,15 +61,16 @@ class Assistant:
         self._loop_task: asyncio.Task[None] | None = None
         self._loop = asyncio.get_running_loop()  # made in the app's lifespan; jobs run on this loop
         data = db_path.parent
+        shared = shared_dir or data
         self.picks = Picks(data / "models.json", config.agent)  # the dashboard's model menu
-        self.library_dir = data / "library"
-        self.notes_dir = data / "agent-workspace" / "notes"  # the agent's notes per course (runner.py)
+        self.library_dir = shared / "library"
+        self.notes_dir = shared / "agent-workspace" / "notes"  # the agent's notes per course (runner.py)
 
     # -- lifecycle -------------------------------------------------------------------------------
 
     def start(self) -> None:
         self.recover()
-        if self.client.enabled:
+        if self.client.enabled and self.config.planner.auto:
             self._loop_task = asyncio.create_task(self._mornings(), name="agent:mornings")
 
     async def stop(self) -> None:
@@ -142,7 +144,7 @@ class Assistant:
             "tutor_model": self.picks.tutor,
             "ampersand_credit": await self.client.ampersand_credit() if ampersand else None,
             "busy": self.lock.locked() or bool(health.get("busy")),
-            "next_plan_at": self.next_morning() if self.client.enabled else None,
+            "next_plan_at": self.next_morning() if self.client.enabled and self.config.planner.auto else None,
             "spent_this_month": round(spent, 2),
         }
 

@@ -1,7 +1,7 @@
 """Local API server with reload.
 
-Uses your config.yaml if you've made one (with secrets from .env), otherwise config.dev.yaml
-(made-up demo items, no secrets needed).
+Uses your config/config.yaml if you've made one (with secrets from .env), otherwise config/config.dev.yaml
+(made-up demo items, no secrets needed). Data goes to data/dev.
 
     python dev.py          # then, in frontend/: npm run dev
 """
@@ -27,8 +27,9 @@ def load_dotenv(path: Path) -> None:
 
 
 load_dotenv(ROOT / ".env")
-config = ROOT / "config.yaml"
-os.environ.setdefault("CONFIG_PATH", str(config if config.exists() else ROOT / "config.dev.yaml"))
+# config.yaml at the top is where it went before config/.
+config = next((p for p in (ROOT / "config" / "config.yaml", ROOT / "config.yaml") if p.is_file()), None)
+os.environ.setdefault("CONFIG_PATH", str(config or ROOT / "config" / "config.dev.yaml"))
 os.environ.setdefault("DATA_DIR", str(ROOT / "data" / "dev"))
 
 if __name__ == "__main__":
