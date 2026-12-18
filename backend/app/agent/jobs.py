@@ -127,11 +127,13 @@ class Assistant:
                 s.scalar(select(func.coalesce(func.sum(m.cost), 0)).where(m.created_at >= start)) or 0
                 for m in (Plan, Brief, Message)
             )  # fmt: skip
+            in_use = set(s.scalars(select(Conversation.model).distinct()))
         models = []
         agent = self.config.agent
-        # Claude, what config.yaml lists on purpose, and the picks are in the menu even when they can't run yet, with
-        # what to set up. The backup comes with every config, so it's offered only once it could stand in: signed in.
-        wanted = {f"anthropic/{agent.model}", agent.tutor, *agent.extra, self.picks.agent, self.picks.tutor}
+        # Claude, what config.yaml lists on purpose, the picks and the models sessions are on are in the menu even
+        # when they can't run, with what to set up. The backup comes with every config, so it's offered only once it
+        # could stand in (signed in), or once something uses it.
+        wanted = {f"anthropic/{agent.model}", agent.tutor, *agent.extra, self.picks.agent, self.picks.tutor, *in_use}
         for c in choices(agent):
             error = problem(health, agent.backup, c.id)
             if error and c.id == agent.backup and c.id not in wanted:

@@ -135,11 +135,14 @@ def test_the_backup_is_offered_once_it_could_stand_in(out_of_the_box):
     assert [(m["id"], m["available"], m["fallback"]) for m in models] == [
         (CLAUDE, True, CHATGPT), (CHATGPT, True, None),
     ]  # fmt: skip
-    # Once picked, it stays when the sign-in goes, saying what's missing.
+    # Once picked, or once a session is on it, it stays when the sign-in goes, saying what's missing.
     client.put("/api/agent/models", json={"tutor": CHATGPT})
     client.fake.healthy = {**client.fake.healthy, "logins": []}
     models = client.get("/api/agent").json()["models"]
     assert [m["id"] for m in models] == [CLAUDE, CHATGPT] and "openai-codex" in models[1]["problem"]
+    client.app.state.assistant.start_conversation("A question", None, None, "ask")
+    client.put("/api/agent/models", json={"tutor": CLAUDE})
+    assert [m["id"] for m in client.get("/api/agent").json()["models"]] == [CLAUDE, CHATGPT]
 
 
 def test_a_new_default_does_not_change_a_session_in_progress(client):
