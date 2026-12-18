@@ -76,11 +76,12 @@ and add it to `.env`:
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Then `docker compose up -d`. From then on, the dashboard makes **today's plan** each morning (and when you
-press **Plan again**), writes **briefs** for upcoming assignments, answers **questions**, and **tutors** you
-on the Tutor page, in chat or on a shared whiteboard. It works on the demo's courses too, but the demo only
-plans when you ask, so it never spends on made-up courses by itself. Each plan, brief and answer records what
-it cost.
+Then `docker compose up -d`. The first time, the agent spends a minute or two setting up its Python (kept in
+`data/agent-home`), and anything you ask meanwhile waits for it. From then on, the dashboard makes **today's
+plan** each morning (and when you press **Plan again**), writes **briefs** for upcoming assignments, answers
+**questions**, and **tutors** you on the Tutor page, in chat or on a shared whiteboard. It works on the demo's
+courses too, but the demo only plans when you ask, so it never spends on made-up courses by itself. Each plan,
+brief and answer records what it cost.
 
 | | |
 |---|---|
