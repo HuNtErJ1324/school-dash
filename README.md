@@ -7,7 +7,7 @@ and tutors you, in chat or on a whiteboard you share with it.
 I built it for my own courses at the University of Washington, so the sources speak UW's Canvas,
 Gradescope and CSE course sites, but any iCalendar feed works, and a new source is one module.
 
-![The board: today's plan, what's due next with a countdown, and today's calendar](docs/board.webp)
+![The board as it first opens, in the demo: a banner saying the courses are made up with a link to set up your own, the Setup button, today's plan, and what's due next with a countdown](docs/board.webp)
 
 ## Quick start
 
