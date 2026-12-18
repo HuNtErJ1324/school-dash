@@ -41,8 +41,9 @@ services:
   # the course library and photos, and has the API keys below. No cookies, no .env. Only the app talks to it.
   # Without ANTHROPIC_API_KEY it waits, and the dashboard says what to add.
   agent:
+    # The app's image, built once for both: compose builds it for the app (above) and never pulls it from a registry.
     image: school-dash:local
-    build: .
+    pull_policy: never
     command: ["python", "-m", "app.agent.runner"]
     # Python as PID 1 ignores SIGTERM, so a Docker restart had to kill it, and then didn't start it again
     init: true

@@ -34,7 +34,8 @@ The services restart on their own, and come back when the server does (as long a
 
 - After editing `config/config.yaml`, run `docker compose restart app`.
 - After editing `.env`, run `docker compose up -d` (a restart doesn't re-read it).
-- To update: `git pull`, then `docker compose up -d --build`.
+- To update: `git pull`, then `docker compose up -d --build`. Both services run the one image it builds; the one
+  it replaces stays on disk, untagged, until `docker image prune` removes it.
 - `docker compose logs -f app agent` shows what they're doing; **Setup** in the dashboard sums up what's
   connected.
 
