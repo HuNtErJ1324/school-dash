@@ -1,8 +1,13 @@
 .git
+.github
 .env
+config
 config.yaml
 config.dev.yaml
+config.example.yaml
 data
+docs
+scripts
 .claude
 **/node_modules
 **/.venv

@@ -92,15 +92,15 @@ def problem(health: dict[str, Any], backup: str = "", model: str | None = None) 
         return health.get("error") or "The agent container isn't answering."
     provider = (model or "anthropic/").split("/")[0]
     if provider == AMPERSAND:
-        return None if health.get("ampersand_key") else "Add AMPERSAND_API_KEY to .env and restart the stack."
+        return None if health.get("ampersand_key") else "Add AMPERSAND_API_KEY to .env, then run docker compose up -d."
     if not health.get("prime_agent"):
-        return "Set PRIME_AGENT_DIR in .env to install prime-agent in the agent container."
+        return "prime-agent isn't in the agent container. Rebuild it: docker compose up -d --build."
     logins = health.get("logins") or []
     if provider != "anthropic":
         if provider not in logins:
-            return f"Sign prime-agent in to {provider} (see the README)."
+            return f"Sign prime-agent in to {provider} (see docs/agent.md)."
     elif not health.get("api_key") and not (backup and backup.split("/")[0] in logins):
-        return "Add ANTHROPIC_API_KEY to .env and restart the stack."
+        return "Add ANTHROPIC_API_KEY to .env, then run docker compose up -d."
     return None
 
 

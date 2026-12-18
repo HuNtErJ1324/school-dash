@@ -1,0 +1,9 @@
+# Copy to docker-compose.override.yml (Docker Compose reads it with docker-compose.yml) to run the agent on the
+# prime-agent installed on this machine instead of the one built into the image. It must be a Linux install, so
+# this is for Linux servers. Set PRIME_AGENT_DIR in .env to its folder: the one with the prime-agent program in
+# it (the official installer's is ~/.local/share/prime-agent). To try another version without installing one
+# here, rebuild instead: docker compose build --build-arg PRIME_AGENT_VERSION=x.y.z
+services:
+  agent:
+    volumes:
+      - ${PRIME_AGENT_DIR:?set PRIME_AGENT_DIR in .env}:/opt/prime-agent/share/prime-agent:ro

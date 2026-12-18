@@ -147,6 +147,30 @@ def test_ask_parses_prime_agent_output_and_returns_saved_results(workspace, monk
     assert calls[1][calls[1].index("--resume") + 1] == "sess-1"
 
 
+def test_the_kernel_can_import_school_py(workspace, monkeypatch, tmp_path):
+    # prime-agent's kernel starts in the workspace but doesn't import from there: a .pth file adds it, once the
+    # kernel is set up (warm_kernel, as the runner starts) and again before each request.
+    site = tmp_path / "home" / ".prime" / "agent" / "kernel-venv" / "lib" / "python3.11" / "site-packages"
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        site.mkdir(parents=True)  # the bootstrap makes the venv
+        return subprocess.CompletedProcess(cmd, 0, stdout="ready", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner.warm_kernel()
+    [(cmd, kw)] = calls
+    assert cmd[1:] == ["--prime-agent-bootstrap"] and kw["cwd"] == str(workspace)
+    assert "ANTHROPIC_API_KEY" not in kw["env"] and kw["env"]["PRIME_AGENT_TELEMETRY"] == "0"
+    assert (site / "school-workspace.pth").read_text().strip() == str(workspace)
+    (site / "school-workspace.pth").unlink()  # a kernel made afresh
+    reply = events({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hi"}]}})
+    monkeypatch.setattr(runner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, reply, ""))
+    runner.ask("chat:1", "Hi", "system", "claude-opus-5-5")
+    assert (site / "school-workspace.pth").read_text().strip() == str(workspace)
+
+
 def test_ask_needs_an_api_key(workspace, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):

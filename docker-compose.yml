@@ -1,20 +1,82 @@
-# The dashboard is only reachable over your tailnet. `tailscale serve` (tailscale/serve.json)
-# proxies https://school.<your-tailnet>.ts.net to the app over this stack's private Docker
-# network. No ports are published on the host.
+# docker compose up: the dashboard at http://localhost:8000, with the planner and tutor beside it.
 #
-# serve.json has no AllowFunnel block, so Funnel (public access) stays off. Don't add one, even set to
-# false: any entry makes the node ask Tailscale for public DNS. The name then points at Funnel's relays,
-# and a phone that uses that public answer gets "can't provide a secure connection".
+# With no config/config.yaml it's the demo, on made-up courses kept in data/demo. Copy
+# config/config.example.yaml to config/config.yaml for your own courses: the demo makes way within a few seconds
+# (after later edits to it, `docker compose restart app`). The planner and tutor start working once
+# ANTHROPIC_API_KEY is in .env (then `docker compose up -d`). The dashboard's Setup sheet walks through it all.
 #
-# The app has its own network rather than sharing the tailscale container's: a container
-# restart re-creates its network namespace, and an app sharing it would be left offline.
+# Everything the dashboard keeps is in ./data, owned by you: both services run as the owner of ./data
+# (docker/run-as-owner), or as PUID:PGID if .env sets them.
 #
-# Everything the app keeps is in ./data (database, course library, photos), owned by you: both the app
-# and the agent run as PUID:PGID. Create the folders before the first start (see the README), or
-# Docker creates the agent's as root and the app can't write to them.
+# The dashboard has no login of its own, so it's published on this machine only (127.0.0.1). To reach it from
+# your phone, turn on the Tailscale service (COMPOSE_PROFILES=tailscale in .env, see docs/deploy.md) rather than
+# publishing the port wider.
 services:
+  app:
+    image: school-dash:local
+    build: .
+    env_file:
+      - path: .env # your secrets, for ${NAME}s in config.yaml; optional
+        required: false
+    environment:
+      TZ: ${TZ:-America/Los_Angeles}
+      PORT: "8000" # inside the container; the port on your machine is PORT in .env
+      PUBLIC_URL: http://localhost:${PORT:-8000} # printed at startup
+      AGENT_URL: http://agent:8790
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+    init: true
+    restart: unless-stopped
+
+  # The agent: prime-agent (built into the image) with its own persistent home (sessions, memory, Python kernel),
+  # separate from any prime-agent setup on your machine. It sees a read-only snapshot of the dashboard's database,
+  # the course library and photos, and has the API keys below. No cookies, no .env. Only the app talks to it.
+  # Without ANTHROPIC_API_KEY it waits, and the dashboard says what to add.
+  agent:
+    image: school-dash:local
+    build: .
+    command: ["python", "-m", "app.agent.runner"]
+    # Python as PID 1 ignores SIGTERM, so a Docker restart had to kill it, and then didn't start it again
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy # the app makes the agent's folders in ./data first, so they're yours
+    environment:
+      TZ: ${TZ:-America/Los_Angeles}
+      HOME: /prime-home
+      AGENT_WORKSPACE: /workspace
+      RUN_AS_OWNER_OF: /prime-home
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AMPERSAND_API_KEY: ${AMPERSAND_API_KEY:-} # Ampersand's tutor model, for tutoring chats (config.yaml agent.ampersand)
+    volumes:
+      - ./data/agent-home:/prime-home
+      - ./data/agent-workspace:/workspace
+      - ./data/snapshot:/workspace/data:ro
+      - ./data/library:/workspace/library:ro
+      - ./data/uploads:/workspace/uploads:ro # photos attached in tutoring sessions
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8790/health', timeout=4)"]
+      interval: 30s
+      start_period: 1m
+      start_interval: 2s
+    restart: unless-stopped
+
+  # Off unless COMPOSE_PROFILES=tailscale (in .env): HTTPS at https://school.<your-tailnet>.ts.net for your own
+  # devices, through `tailscale serve` (tailscale/serve.json), with no port opened to anyone else. Needs TS_AUTHKEY.
+  #
+  # serve.json has no AllowFunnel block, so Funnel (public access) stays off. Don't add one, even set to
+  # false: any entry makes the node ask Tailscale for public DNS. The name then points at Funnel's relays,
+  # and a phone that uses that public answer gets "can't provide a secure connection".
   tailscale:
     image: tailscale/tailscale:latest # pin a version (tailscale/tailscale:v1.x.y) once it works
+    profiles: [tailscale]
     hostname: school # becomes https://school.<your-tailnet>.ts.net
     environment:
       # Needed for the first start; the identity is then kept in tailscale-state. An interactive
@@ -27,47 +89,6 @@ services:
     volumes:
       - tailscale-state:/var/lib/tailscale
       - ./tailscale:/config:ro
-    restart: unless-stopped
-
-  app:
-    build: .
-    env_file: .env
-    user: "${PUID:-1000}:${PGID:-1000}"
-    environment:
-      HOST: 0.0.0.0 # on this stack's network only: nothing is published on the host
-      TZ: America/Los_Angeles
-      AGENT_URL: http://agent:8790
-    expose: ["8000"]
-    volumes:
-      - ./config.yaml:/config/config.yaml:ro
-      - ./data:/data
-    restart: unless-stopped
-
-  # The agent: prime-agent with its own persistent home (sessions, memory, Python kernel),
-  # separate from any prime-agent setup on the host. It sees a read-only snapshot of the
-  # dashboard's database and the course library, and has the Claude API key. No cookies, no
-  # .env. Only the app talks to it, over this stack's network.
-  agent:
-    build: .
-    user: "${PUID:-1000}:${PGID:-1000}"
-    command: ["python", "-m", "app.agent.runner"]
-    # Python as PID 1 ignores SIGTERM, so a Docker restart had to kill it, and then didn't start it again
-    init: true
-    environment:
-      TZ: America/Los_Angeles
-      HOME: /prime-home
-      AGENT_WORKSPACE: /workspace
-      PRIME_AGENT_BIN: /opt/prime-agent/bin/prime-agent
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      AMPERSAND_API_KEY: ${AMPERSAND_API_KEY:-} # Ampersand's tutor model, for tutoring chats (config.yaml agent.ampersand)
-    expose: ["8790"]
-    volumes:
-      - ./data/agent-home:/prime-home
-      - ./data/agent-workspace:/workspace
-      - ./data/snapshot:/workspace/data:ro
-      - ./data/library:/workspace/library:ro
-      - ./data/uploads:/workspace/uploads:ro # photos attached in tutoring sessions
-      - ${PRIME_AGENT_DIR:-./prime-agent}:/opt/prime-agent:ro # prime-agent's install folder (set in .env)
     restart: unless-stopped
 
 volumes:

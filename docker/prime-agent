@@ -1,0 +1,4 @@
+#!/bin/sh
+# prime-agent as the agent container runs it: as the owner of its home (run-as-owner), so that
+# `docker compose exec agent prime-agent` (which starts as root) leaves settings the agent can read.
+exec run-as-owner /opt/prime-agent/bin/prime-agent "$@"

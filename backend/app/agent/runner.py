@@ -12,6 +12,7 @@ Tutoring chats can also go to Ampersand's tutor model instead (ask_ampersand), w
 
 from __future__ import annotations
 
+import glob
 import itertools
 import json
 import os
@@ -518,8 +519,48 @@ def prepare_workspace() -> None:
 def _bin() -> str:
     path = os.environ.get("PRIME_AGENT_BIN") or shutil.which("prime-agent")
     if not path or not os.path.exists(path):
-        raise RuntimeError("prime-agent isn't installed in the agent container. Check PRIME_AGENT_DIR in .env.")
+        raise RuntimeError("prime-agent isn't in the agent container. Rebuild it: docker compose up -d --build.")
     return path
+
+
+def _env(key: str | None = None) -> dict[str, str]:
+    """prime-agent's environment: its home, the time zone, no telemetry, and the API key it answers with."""
+    return {
+        "HOME": HOME, "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "TZ": os.environ.get("TZ", "America/Los_Angeles"),
+        "PRIME_DISABLE_VERSION_CHECK": "1", "PRIME_AGENT_TELEMETRY": "0", "DO_NOT_TRACK": "1",
+        **({"ANTHROPIC_API_KEY": key} if key else {}),
+    }  # fmt: skip
+
+
+def _kernel_path() -> None:
+    """Lets the Python kernel `import school`. The kernel (a venv prime-agent keeps in its home) starts in the
+    workspace but doesn't import from there, and ignores PYTHONPATH, so a .pth file in its site-packages adds it."""
+    venv = os.environ.get("PRIME_AGENT_KERNEL_VENV") or os.path.join(HOME, ".prime", "agent", "kernel-venv")
+    for site in glob.glob(os.path.join(venv, "lib", "python*", "site-packages")):
+        path = os.path.join(site, "school-workspace.pth")
+        try:
+            if not os.path.isfile(path) or Path(path).read_text(encoding="utf-8").strip() != WORKSPACE:
+                Path(path).write_text(WORKSPACE + "\n", encoding="utf-8")
+        except OSError:
+            pass  # then school.py can't be imported, and the agent's answers say so
+
+
+def warm_kernel() -> None:
+    """Sets up prime-agent's Python kernel before a request needs it (the first time, that downloads Python and
+    its packages: a minute or so), so it can import school.py from the first request on. Requests wait for it.
+    Best effort: without it, a request sets the kernel up itself."""
+    with _slot:
+        try:
+            p = subprocess.run([_bin(), "--prime-agent-bootstrap"], env=_env(), cwd=WORKSPACE, capture_output=True,
+                               text=True, timeout=TIMEOUT)  # fmt: skip
+            last = (p.stderr or p.stdout or "").strip().splitlines()[-1:] or [f"exit code {p.returncode}"]
+            said = "ready" if p.returncode == 0 else last[0]
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            said = str(e)
+        _kernel_path()
+    if said != "ready":
+        print(f"The Python kernel isn't set up yet ({said}); the first request sets it up.", flush=True)
 
 
 def _take_outbox() -> list[dict]:
@@ -594,18 +635,14 @@ def ask(
         if backup and backup.split("/", 1)[0] not in _logins():
             backup = ""  # nobody signed prime-agent in to it, so it can't stand in for Claude
         if not key and not backup:
-            raise RuntimeError("The agent has no Claude API key: add ANTHROPIC_API_KEY to .env and restart the stack.")
-    env = {
-        "HOME": HOME, "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "TZ": os.environ.get("TZ", "America/Los_Angeles"),
-        "PRIME_DISABLE_VERSION_CHECK": "1", "PRIME_AGENT_TELEMETRY": "0", "DO_NOT_TRACK": "1",
-        **({"ANTHROPIC_API_KEY": key} if key else {}),
-    }  # fmt: skip
+            raise RuntimeError("The agent has no Claude API key: add ANTHROPIC_API_KEY to .env, then run docker compose up -d.")
+    env = _env(key)
     runs = [("anthropic", model)] if key and (time.time() >= _claude_out_until or not backup) else []
     if backup:
         runs.append(tuple(backup.split("/", 1)))
     with _slot:
         _take_outbox()  # anything a crashed request left behind isn't this request's
+        _kernel_path()  # again, in case prime-agent made its kernel afresh
         sid = _threads().get(thread)
         t0 = time.time()
         for provider, name in runs:
@@ -629,7 +666,7 @@ def ask(
     if res["error"] and not res["text"] and not res["ops"]:
         e = res["error"]
         if provider != "anthropic" and provider not in _logins():
-            raise RuntimeError(f"{provider}/{name} isn't signed in: see the README.")
+            raise RuntimeError(f"{provider}/{name} isn't signed in: see docs/agent.md.")
         if provider == "anthropic" and OUT_OF_CREDIT.search(e):
             raise RuntimeError("The Claude API is out of credit. Add credit, or set up a backup (agent.backup).")
         if provider == "anthropic" and ("401" in e or "authentication" in e.lower() or "api key" in e.lower()):
@@ -650,7 +687,7 @@ _ampersand_balance: tuple[float, dict] = (0.0, {})  # when it was read, what it 
 def _ampersand_key() -> str:
     key = os.environ.get("AMPERSAND_API_KEY")
     if not key:
-        raise RuntimeError("Ampersand has no API key: add AMPERSAND_API_KEY to .env and restart the stack.")
+        raise RuntimeError("Ampersand has no API key: add AMPERSAND_API_KEY to .env, then run docker compose up -d.")
     return key
 
 
@@ -891,9 +928,25 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
 
+def status() -> str:
+    """A line for the log on what the agent can do, and what to set up if nothing."""
+    try:
+        version = subprocess.run([_bin(), "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        return f"Not ready: {e}"
+    keys = [name for name, var in (("Claude", "ANTHROPIC_API_KEY"), ("Ampersand", "AMPERSAND_API_KEY"))
+            if os.environ.get(var)]  # fmt: skip
+    if keys or _logins():
+        return f"prime-agent {version}, ready with {', '.join(keys + _logins())}."
+    return (f"prime-agent {version}. Waiting for a key: the planner and tutor need ANTHROPIC_API_KEY in .env, "
+            "then docker compose up -d.")  # fmt: skip
+
+
 def serve(host: str = "0.0.0.0", port: int = 8790) -> None:
     prepare_workspace()
-    print(f"Agent runner on {host}:{port} (home {HOME}, workspace {WORKSPACE})", flush=True)
+    print(f"Agent runner on {host}:{port} (home {HOME}, workspace {WORKSPACE}). {status()}", flush=True)
+    if os.environ.get("ANTHROPIC_API_KEY") or _logins():  # nothing to download until there's a model to ask
+        threading.Thread(target=warm_kernel, name="warm-kernel", daemon=True).start()
     ThreadingHTTPServer((host, port), _Handler).serve_forever()
 
 

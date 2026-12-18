@@ -103,8 +103,8 @@ def test_the_menu_in_the_api(client):
     client.fake.healthy = {"ok": True, "prime_agent": True, "api_key": True, "logins": []}
     status = client.get("/api/agent").json()
     assert [m["problem"] for m in status["models"]][1:] == [
-        *["Sign prime-agent in to openai-codex (see the README)."] * 3,
-        *["Add AMPERSAND_API_KEY to .env and restart the stack."] * 2,
+        *["Sign prime-agent in to openai-codex (see docs/agent.md)."] * 3,
+        *["Add AMPERSAND_API_KEY to .env, then run docker compose up -d."] * 2,
     ]  # fmt: skip
     assert not status["ready"] and "openai-codex" in status["problem"] and status["ampersand_credit"] is None
 

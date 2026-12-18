@@ -1,0 +1,38 @@
+#!/bin/sh
+# Runs a command as the owner of the dashboard's data, so what it writes in ./data stays yours to read, back up
+# and delete: as PUID:PGID when .env sets them; else as whoever owns $RUN_AS_OWNER_OF (/data in the app, the
+# agent's home in the agent); else, for a folder that's root's but open to everyone (Docker Desktop's shared
+# folders), as 1000:1000. A folder only root may write to stays root's: with rootless Docker or Podman, root in
+# here is you out there. A container that already runs as someone else (compose's `user:`) runs the command as is.
+#
+# The image's entrypoint, and the prime-agent command, so `docker compose exec agent prime-agent` writes the
+# agent's settings as the agent does.
+set -eu
+
+if [ "$(id -u)" != 0 ]; then
+  exec "$@"
+fi
+
+dir="${RUN_AS_OWNER_OF:-/data}"
+mkdir -p "$dir"
+if [ -n "${PUID:-}" ]; then
+  uid="$PUID"
+  gid="${PGID:-$PUID}"
+  if [ "$uid" != 0 ] && [ "$(stat -c %u "$dir")" = 0 ]; then
+    chown "$uid:$gid" "$dir" # made by Docker, as root, for the mount
+  fi
+else
+  uid="$(stat -c %u "$dir")"
+  gid="$(stat -c %g "$dir")"
+  if [ "$uid" = 0 ]; then
+    case "$(stat -c %a "$dir")" in
+      *[2367]) uid=1000 gid=1000 ;; # writable by everyone: Docker Desktop
+      *) exec "$@" ;;
+    esac
+  fi
+fi
+
+if [ "$uid" = 0 ]; then
+  exec "$@"
+fi
+exec setpriv --reuid="$uid" --regid="$gid" --clear-groups -- "$@"
