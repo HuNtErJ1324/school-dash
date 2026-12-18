@@ -39,6 +39,20 @@ def make_client(tmp_path) -> TestClient:
     return TestClient(create_app(settings))
 
 
+def test_an_empty_variable_is_one_not_filled_in_yet(tmp_path, monkeypatch):
+    # cp .env.example .env, and CANVAS_FEED_URL= is there before you've pasted your feed's address
+    monkeypatch.setenv("DASHBOARD_TEST_EMPTY_VAR", "")
+    (tmp_path / "config.yaml").write_text("sources:\n  - type: canvas_feed\n    url: ${DASHBOARD_TEST_EMPTY_VAR}\n"
+                                          "  - type: ics\n    url: ''\n")  # fmt: skip
+    settings = Settings(config_path=tmp_path / "config.yaml", data_dir=tmp_path / "data", sync_on_start=False)
+    with TestClient(create_app(settings)) as client:
+        statuses = {s["name"]: s for s in client.post("/api/sync").json()}
+        assert statuses["canvas_feed"]["config_error"] == (
+            "environment variable DASHBOARD_TEST_EMPTY_VAR is empty (referenced as ${DASHBOARD_TEST_EMPTY_VAR})"
+        )
+        assert statuses["ics"]["last_run"]["error"] == "the feed's url is empty"
+
+
 def test_sync_then_query(tmp_path):
     with make_client(tmp_path) as client:
         statuses = {s["name"]: s for s in client.post("/api/sync").json()}

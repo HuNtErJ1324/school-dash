@@ -41,7 +41,7 @@ def build_source(sc: SourceConfig, name: str, cookie: str | None = None) -> Sour
     if cookie is not None:
         options.pop("cookie", None)  # so a missing ${CANVAS_COOKIE} doesn't matter
     try:
-        expanded = expand_env(options)
+        expanded = expand_env(options, allow_empty=False)  # an empty CANVAS_FEED_URL= is one not filled in yet
     except MissingEnvError as e:
         raise SourceConfigError(str(e)) from None
     if cookie is not None:

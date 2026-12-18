@@ -14,25 +14,28 @@ _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 class MissingEnvError(ValueError):
-    def __init__(self, var: str):
-        super().__init__(f"environment variable {var} is not set (referenced as ${{{var}}})")
+    def __init__(self, var: str, empty: bool = False):
+        super().__init__(f"environment variable {var} is {'empty' if empty else 'not set'} (referenced as ${{{var}}})")
         self.var = var
 
 
-def expand_env(value: Any) -> Any:
-    """Replace ${VAR} references in strings, recursively, so secrets can live in .env."""
+def expand_env(value: Any, allow_empty: bool = True) -> Any:
+    """Replace ${VAR} references in strings, recursively, so secrets can live in .env. `allow_empty=False` takes
+    an empty variable for a missing one: a source's `NAME=` line in .env that hasn't been filled in yet."""
     if isinstance(value, str):
         def sub(m: re.Match[str]) -> str:
             var = m.group(1)
             if var not in os.environ:
                 raise MissingEnvError(var)
+            if not allow_empty and not os.environ[var].strip():
+                raise MissingEnvError(var, empty=True)
             return os.environ[var]
 
         return _ENV_REF.sub(sub, value)
     if isinstance(value, dict):
-        return {k: expand_env(v) for k, v in value.items()}
+        return {k: expand_env(v, allow_empty) for k, v in value.items()}
     if isinstance(value, list):
-        return [expand_env(v) for v in value]
+        return [expand_env(v, allow_empty) for v in value]
     return value
 
 

@@ -42,6 +42,8 @@ class Occurrence:
 
 async def read_feed(ctx: SourceContext, url: str) -> str:
     """Fetch an http(s)/webcal URL, or read a local file (handy for testing a feed)."""
+    if not url.strip():
+        raise SourceError("the feed's url is empty")
     if url.startswith("webcal://"):
         url = "https://" + url.removeprefix("webcal://")
     if not url.startswith(("http://", "https://")):
