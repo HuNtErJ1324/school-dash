@@ -40,16 +40,22 @@ courses:
 # ANTHROPIC_API_KEY and PRIME_AGENT_DIR in .env.
 agent:
   model: claude-opus-5-5
-  tutor: openai-codex/gpt-6.3-astra # new chats, unless you picked another in Models. "" follows plans.
+  # What new Ask and Tutor chats start on, unless you picked another in Models. "" follows the plans model.
+  # With a ChatGPT Plus/Pro sign-in (README), for example:
+  # tutor: openai-codex/gpt-6.3-astra
+  tutor: ""
   thinking: medium # prime-agent's --thinking level
-  # Answers instead when the Claude API is out of credit (or there's no key), as "provider/model".
-  # openai-codex/... is a ChatGPT Plus/Pro subscription, once prime-agent is signed in (README). "" for none.
+  # Answers instead when the Claude API is out of credit (or there's no key), as "provider/model", once
+  # prime-agent is signed in to it. openai-codex/... is a ChatGPT Plus/Pro subscription (README). "" for none.
   backup: openai-codex/gpt-6.2-sol
-  extra: [openai-codex/gpt-6.2-astra] # more "provider/model"s for the Models menu, picked on purpose only
+  # More "provider/model"s for the Models menu, picked on purpose only, for example:
+  # extra: [openai-codex/gpt-6.3-astra, openai-codex/gpt-6.2-astra]
+  extra: []
   # Humans& Ampersand's tutor model, for tutoring chats (needs AMPERSAND_API_KEY in .env). It reads and writes
   # text only: no course library, photos or canvas, so it gets the session's course notes and the item's
-  # documents with each new chat, and messages with pictures go to the plans model. "" to leave it out.
-  ampersand: ampersand-tutor-v0.2 # also keeps &Tutor v0.1 available for older chats
+  # documents with each new chat, and messages with pictures go to the plans model. Off unless you name it:
+  # ampersand: ampersand-tutor-v0.2 # also keeps &Tutor v0.1 available for older chats
+  ampersand: ""
   ampersand_effort: high # low, high or max: its reasoning budget per reply (8k, 16k, 32k tokens)
   # Claude, the backup, the extras and Ampersand are all in the dashboard's Models menu (top right): one pick for plans
   # and briefs, one for tutoring chats, and each Tutor session can switch.

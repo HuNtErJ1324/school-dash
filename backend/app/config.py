@@ -90,21 +90,20 @@ class LibraryConfig(BaseModel):
 
 class AgentConfig(BaseModel):
     model: str = "claude-opus-5-5"
-    # Also appears in the menu, including on installs with an older explicit list of extras.
-    # An empty value follows the plans pick. A saved tutor choice takes precedence.
-    tutor: str = Field("openai-codex/gpt-6.3-astra", pattern=r"^$|^[\w.-]+/[\w./-]+$")
+    # "provider/model" new tutoring chats start on, also offered in the menu ("openai-codex/gpt-6.3-astra" for
+    # ChatGPT). An empty value follows the plans pick. A saved tutor choice takes precedence.
+    tutor: str = Field("", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     thinking: str = "medium"  # prime-agent's --thinking level
     # "provider/model" that answers when the Claude API is out of credit (or has no key): openai-codex/... is
     # a ChatGPT Plus/Pro subscription, used once prime-agent is signed in to it (README). "" for none. It's also
     # in the dashboard's model menu, to use on purpose.
     backup: str = Field("openai-codex/gpt-6.2-sol", pattern=r"^$|^[\w.-]+/[\w./-]+$")
     # More "provider/model"s for the model menu, to pick on purpose (they never stand in for Claude).
-    extra: list[Annotated[str, Field(pattern=r"^[\w.-]+/[\w./-]+$")]] = Field(
-        default_factory=lambda: ["openai-codex/gpt-6.2-astra"]
-    )
+    extra: list[Annotated[str, Field(pattern=r"^[\w.-]+/[\w./-]+$")]] = Field(default_factory=list)
     # Humans& Ampersand's tutor model (ampersand.humansand.ai/docs), for tutoring chats: it reads and writes text
-    # only, so it can't open the library, see photos or save plans. Needs AMPERSAND_API_KEY in .env. "" for none.
-    ampersand: str = Field("ampersand-tutor-v0.2", pattern=r"^$|^[\w.-]+$")
+    # only, so it can't open the library, see photos or save plans. Needs AMPERSAND_API_KEY in .env. Off ("") unless
+    # you set it, e.g. to "ampersand-tutor-v0.2".
+    ampersand: str = Field("", pattern=r"^$|^[\w.-]+$")
     ampersand_effort: Literal["low", "high", "max"] = "high"  # its reasoning budget: 8k, 16k, 32k tokens a reply
 
 

@@ -29,9 +29,10 @@ python -m venv .venv
 ```
 
 Every course, deadline, grade and message in the demo is made up: three courses (DEMO 101, 202 and
-303), a day's plan, a tutoring session, and a whiteboard partway through a proof. It reads no `.env` or `config.yaml`, never contacts
-Canvas or Gradescope, and runs without the agent, so planning, questions and new tutoring messages
-say the agent isn't set up. Its data goes to a temp folder that's deleted when you stop it with
+303), a day's plan, tutoring sessions (one with answered question cards and a roadmap), a concept map,
+and a whiteboard partway through a proof. It reads no `.env` or `config.yaml`, never contacts Canvas or
+Gradescope, and runs without the agent, so planning, questions and new tutoring messages say the agent
+isn't set up. Its data goes to a temp folder that's deleted when you stop it with
 Ctrl+C; set `SCHOOL_DEMO_DATA` to keep it somewhere else (the demo refuses a folder that already
 holds other data). Skip the frontend build and it serves the API only; run `npm run dev` in
 `frontend/` and open http://localhost:5173 instead.
@@ -159,27 +160,28 @@ if you give prime-agent a [Serper](https://serper.dev) key: run
 
 ### Models and sign-in
 
-**[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)** is the default for
-new Ask and Tutor chats (`agent.tutor: openai-codex/gpt-6.3-astra`). Plans and briefs still default
-to Claude. **Models** in the header changes the two choices separately. Saved picks in
-`data/models.json` take precedence over config. Set `agent.tutor` to `""` to follow the plans
-model when there is no saved tutor pick. Existing sessions keep their model. Change it under
-the session title to hand the conversation so far to another model.
+**Claude** (`agent.model`, your `ANTHROPIC_API_KEY`) runs everything out of the box: plans, briefs and
+new Ask and Tutor chats. **Models** in the header picks the model for tutor chats and the one for plans
+and briefs separately. Saved picks in `data/models.json` take precedence over config. With `agent.tutor`
+left at `""`, new chats follow the plans model. Existing sessions keep their model. Change it under the
+session title to hand the conversation so far to another model.
 
-**ChatGPT sign-in** is required for the default tutor. You can also choose another configured
-tutor in **Models**. Sign in once on the server's own desktop, since ChatGPT's sign-in returns to
-`localhost:1455` on the machine with the browser: run `PRIME_AGENT_CODING_AGENT_DIR=~/chatgpt-login
-prime-agent --no-session`, type `/login`, choose ChatGPT Plus/Pro, sign in, and `/quit`. Then copy the
-`openai-codex` entry of `~/chatgpt-login/auth.json` into `data/agent-home/.prime/agent/auth.json` (keep it
-mode 600) and delete `~/chatgpt-login`. When Claude runs out of credit, the configured backup
-(`agent.backup`, GPT-6.2 Sol by default) answers in the same conversation. Claude is tried again
-half an hour later. The subscription's usage
-limits apply, and its answers count as free in the month's total.
+**ChatGPT** (a Plus or Pro subscription) is opt-in. It's the backup that answers in the same conversation
+when Claude runs out of credit or there's no key (`agent.backup`, GPT-6.2 Sol by default; Claude is tried
+again half an hour later), and you can pick it on purpose in **Models**. Set `agent.tutor:
+openai-codex/gpt-6.3-astra` to start new chats on [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra),
+or list more models in `agent.extra`. It needs prime-agent signed in to ChatGPT. Sign in once on the
+server's own desktop, since ChatGPT's sign-in returns to `localhost:1455` on the machine with the
+browser: run `PRIME_AGENT_CODING_AGENT_DIR=~/chatgpt-login prime-agent --no-session`, type `/login`, choose
+ChatGPT Plus/Pro, sign in, and `/quit`. Then copy the `openai-codex` entry of `~/chatgpt-login/auth.json`
+into `data/agent-home/.prime/agent/auth.json` (keep it mode 600) and delete `~/chatgpt-login`. Until then
+the backup never stands in, and a ChatGPT pick says it needs signing in. The subscription's usage limits
+apply, and its answers count as free in the month's total.
 
-**[&Tutor v0.2](https://ampersand.humansand.ai/docs/)** and **&Tutor v0.1** use Ampersand's
-text-only sessions API. Put `AMPERSAND_API_KEY` in `.env` and recreate the agent container
-with `docker compose up -d agent`. Either standard `agent.ampersand` version offers both
-in **Models**. Set it to `""` to remove them. The menu shows remaining credit when available.
+**[&Tutor v0.2](https://ampersand.humansand.ai/docs/)** and **&Tutor v0.1** (Humans& Ampersand) are
+opt-in too, through Ampersand's text-only sessions API. Set `agent.ampersand: ampersand-tutor-v0.2`
+in `config.yaml` (it offers both versions in **Models**), put `AMPERSAND_API_KEY` in `.env` and recreate
+the agent container with `docker compose up -d agent`. The menu shows remaining credit when available.
 `agent.ampersand_effort` accepts `low`, `high` or `max`.
 
 Each version keeps a separate session. Ampersand receives the tutoring instructions, course
@@ -235,7 +237,7 @@ in `frontend/`. To use the tutor locally, point `AGENT_URL` at a running agent
    gives up on it after about a minute and starts over with a new one.
 2. `cp .env.example .env` and fill in `TS_AUTHKEY` and `CANVAS_FEED_URL`, and for the agent
    `ANTHROPIC_API_KEY`, `PRIME_AGENT_DIR` (where prime-agent is installed) and your `PUID`/`PGID`.
-   See [Models and sign-in](#models-and-sign-in) for the default ChatGPT tutor or optional &Tutor.
+   See [Models and sign-in](#models-and-sign-in) for the optional ChatGPT models and &Tutor.
 3. `cp config.example.yaml config.yaml` and edit it (your section, course colors, your hours).
 4. `mkdir -p data/agent-home data/agent-workspace data/snapshot data/library data/uploads` (so these are
    yours, not root's), then `docker compose up -d --build`.

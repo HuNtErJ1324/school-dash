@@ -7,11 +7,16 @@ import json
 from datetime import datetime, timezone
 
 import pytest
-from test_agent import client, lab_id  # noqa: F401
+from test_agent import ALL_MODELS, CONFIG, lab_id, serve
 from test_models import DEFAULT, TUTOR, done_after
 
 from app.agent.client import AgentError, AgentReply
 from app.models import Concept, Course, Document
+
+
+@pytest.fixture
+def client(tmp_path):
+    yield from serve(tmp_path, CONFIG + ALL_MODELS)
 
 
 def result(**fields):

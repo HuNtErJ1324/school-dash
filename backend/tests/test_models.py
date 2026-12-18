@@ -8,7 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_agent import FakeAgent, client, events, fake_prime_agent, lab_id, png, wait, which, workspace  # noqa: F401
+from test_agent import (  # noqa: F401
+    ALL_MODELS, CONFIG, FakeAgent, events, fake_prime_agent, lab_id, png, serve, wait, which, workspace,
+)
 
 from app.agent import prompts, runner
 from app.agent.choices import Picks, choices, engine, label
@@ -18,24 +20,36 @@ from app.models import Document
 
 CLAUDE, CHATGPT, AMPERSAND = "anthropic/claude-opus-5-5", "openai-codex/gpt-6.2-sol", "ampersand/ampersand-tutor-v0.1"
 ASTRA = "openai-codex/gpt-6.2-astra"
-DEFAULT = "openai-codex/gpt-6.3-astra"
+DEFAULT = "openai-codex/gpt-6.3-astra"  # the tutor pick of a config.yaml with ALL_MODELS
 TUTOR = "ampersand/ampersand-tutor-v0.2"
+FULL = AgentConfig(tutor=DEFAULT, extra=[ASTRA], ampersand="ampersand-tutor-v0.2")  # ALL_MODELS, as parsed
+
+
+@pytest.fixture
+def client(tmp_path):
+    yield from serve(tmp_path, CONFIG + ALL_MODELS)
 
 
 # -- the menu ------------------------------------------------------------------------------------------------------
 
 
+def test_out_of_the_box_the_menu_is_claude_and_its_backup():
+    config = AgentConfig()
+    assert [c.id for c in choices(config)] == [CLAUDE, CHATGPT]
+    assert (config.tutor, config.extra, config.ampersand) == ("", [], "")  # a ChatGPT tutor and &Tutor are opt-in
+
+
 def test_the_menu_offers_claude_chatgpt_and_ampersand():
-    menu = choices(AgentConfig())
+    menu = choices(FULL)
     assert [(c.id, c.label, c.text_only) for c in menu] == [
         (CLAUDE, "Claude Opus 5.5", False), (CHATGPT, "GPT-6.2 Sol", False), (DEFAULT, "GPT-6.3 Astra", False),
         (ASTRA, "GPT-6.2 Astra", False), (TUTOR, "&Tutor v0.2", True), (AMPERSAND, "&Tutor v0.1", True),
     ]  # fmt: skip
-    assert [c.id for c in choices(AgentConfig(backup="", tutor="", extra=[], ampersand=""))] == [CLAUDE]
-    legacy = AgentConfig(extra=[ASTRA], ampersand="ampersand-tutor-v0.1")
+    assert [c.id for c in choices(AgentConfig(backup=""))] == [CLAUDE]
+    legacy = AgentConfig(tutor=DEFAULT, extra=[ASTRA], ampersand="ampersand-tutor-v0.1")
     assert choices(legacy) == menu
     # config.yaml can list others; one listed twice is offered once, and one without a name here goes by its id.
-    older = AgentConfig(tutor=CHATGPT, extra=[CHATGPT, "openai-codex/gpt-6.1-sol"], ampersand="")
+    older = AgentConfig(tutor=CHATGPT, extra=[CHATGPT, "openai-codex/gpt-6.1-sol"])
     assert [c.label for c in choices(older)] == ["Claude Opus 5.5", "GPT-6.2 Sol", "ChatGPT gpt-6.1-sol"]
     with pytest.raises(ValueError):
         AgentConfig(extra=["gpt-6.2-astra"])  # needs its provider
@@ -45,19 +59,20 @@ def test_the_menu_offers_claude_chatgpt_and_ampersand():
 
 
 def test_picks_are_kept_and_checked(tmp_path):
-    picks = Picks(tmp_path / "models.json", AgentConfig())
+    assert Picks(tmp_path / "models.json", AgentConfig()).tutor == CLAUDE  # out of the box, chats follow plans
+    picks = Picks(tmp_path / "models.json", FULL)
     assert (picks.agent, picks.tutor) == (CLAUDE, DEFAULT)
     picks.set(agent=CHATGPT)
     assert picks.tutor == DEFAULT and Picks(tmp_path / "models.json", AgentConfig(tutor="")).tutor == CHATGPT
     picks.set(agent=CHATGPT, tutor=AMPERSAND)
-    again = Picks(tmp_path / "models.json", AgentConfig())
+    again = Picks(tmp_path / "models.json", FULL)
     assert (again.agent, again.tutor) == (CHATGPT, AMPERSAND)
     with pytest.raises(ValueError, match="only chats"):
         again.set(agent=AMPERSAND)  # it can't save a plan
     with pytest.raises(ValueError, match="isn't one of"):
         again.set(tutor="openai/gpt-4o")
     # Removed choices fall back to the separate defaults.
-    gone = Picks(tmp_path / "models.json", AgentConfig(backup="", ampersand=""))
+    gone = Picks(tmp_path / "models.json", AgentConfig(tutor=DEFAULT, backup=""))
     assert (gone.agent, gone.tutor) == (CLAUDE, DEFAULT)
     again.set(agent=ASTRA, tutor=ASTRA)  # the other ChatGPT model does both jobs too
     assert (again.agent, again.tutor) == (ASTRA, ASTRA)

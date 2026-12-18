@@ -177,8 +177,16 @@ def which(cmd: list[str]) -> str:
     return cmd[cmd.index("--provider") + 1] + "/" + cmd[cmd.index("--model") + 1]
 
 
+def sign_in(*providers: str) -> None:
+    """What prime-agent's /login leaves behind, in the runner's home."""
+    auth = Path(runner.HOME, ".prime", "agent", "auth.json")
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text(json.dumps({p: {"type": "oauth"} for p in providers}))
+
+
 def test_the_backup_answers_while_claude_is_out_of_credit(workspace, monkeypatch):
     calls = []
+    sign_in("openai-codex")
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, NO_CREDIT))
     res = runner.ask("chat:1", "Explain page tables.", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
     assert [which(c) for c in calls] == ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.2-sol"]
@@ -208,8 +216,23 @@ def test_without_a_claude_key_the_backup_answers(workspace, monkeypatch):
     calls = []
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls))
+    sign_in("openai-codex")
     assert runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")["text"] == "From gpt-6.2-sol."
     assert [which(c) for c in calls] == ["openai-codex/gpt-6.2-sol"]
+
+
+def test_a_backup_nobody_signed_in_to_never_stands_in(workspace, monkeypatch):
+    calls = []
+    monkeypatch.setattr(runner.subprocess, "run", fake_prime_agent(calls, NO_CREDIT))
+    sign_in("serper")
+    # Out of credit: Claude's own error, not the backup's sign-in.
+    with pytest.raises(RuntimeError, match="out of credit"):
+        runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
+    # No key at all: what to put in .env, without running prime-agent.
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with pytest.raises(RuntimeError, match="add ANTHROPIC_API_KEY to .env"):
+        runner.ask("t", "p", "s", "claude-opus-5-5", backup="openai-codex/gpt-6.2-sol")
+    assert [which(c) for c in calls] == ["anthropic/claude-opus-5-5"]
 
 
 def test_a_backup_counts_once_it_is_signed_in():
@@ -272,9 +295,24 @@ sources:
 """
 
 
+# What a config.yaml adds to offer every kind of model: a ChatGPT tutor, another ChatGPT model and Ampersand's tutor.
+# Out of the box the menu is Claude and the ChatGPT backup only.
+ALL_MODELS = """
+agent:
+  tutor: openai-codex/gpt-6.3-astra
+  extra: [openai-codex/gpt-6.2-astra]
+  ampersand: ampersand-tutor-v0.2
+"""
+
+
 @pytest.fixture
 def client(tmp_path):
-    (tmp_path / "config.yaml").write_text(CONFIG)
+    yield from serve(tmp_path, CONFIG)
+
+
+def serve(tmp_path: Path, config: str):
+    """The dashboard with `config` as its config.yaml and a FakeAgent for the agent container."""
+    (tmp_path / "config.yaml").write_text(config)
     settings = Settings(config_path=tmp_path / "config.yaml", data_dir=tmp_path / "data", sync_on_start=False,
                         agent_url="http://agent:8790")  # fmt: skip
     with TestClient(create_app(settings)) as c:

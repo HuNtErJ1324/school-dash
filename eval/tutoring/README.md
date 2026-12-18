@@ -20,7 +20,7 @@ It compares three tutor prompts on the same model and moments: the paper's `plai
 `scaffolding_rigor` prompt, and `dashboard`, which is the "dial" section of our agent's AGENTS.md
 (`backend/app/agent/runner.py`) in the paper's tutor framing. For comparison with past runs,
 the replay keeps Opus 5.5 at medium effort. Its results apply to that model. The dashboard
-defaults to GPT-6.3 Astra and also offers &Tutor.
+defaults to Claude too, and can also offer ChatGPT models and &Tutor.
 
 ## Running it
 

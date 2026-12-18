@@ -583,14 +583,18 @@ def ask(
     provider: str = "anthropic",
 ) -> dict:  # fmt: skip
     """Ask within a thread, resuming its prime-agent session so history and memory carry over. Claude (`model`)
-    answers, or the backup ("provider/model", AgentConfig.backup) when Claude is out of credit or has no key. With
-    another `provider` (the dashboard's model menu), that one answers, with no backup."""
+    answers, or the backup ("provider/model", AgentConfig.backup) when Claude is out of credit or has no key, once
+    prime-agent is signed in to the backup. With another `provider` (the dashboard's model menu), that one answers,
+    with no backup."""
     global _claude_out_until
     key = os.environ.get("ANTHROPIC_API_KEY")
     if provider != "anthropic":
         key, backup = None, f"{provider}/{model}"  # the backup's path, on purpose: a subscription, no fallback
-    elif not key and not backup:
-        raise RuntimeError("The agent has no Claude API key: add ANTHROPIC_API_KEY to .env and restart the stack.")
+    else:
+        if backup and backup.split("/", 1)[0] not in _logins():
+            backup = ""  # nobody signed prime-agent in to it, so it can't stand in for Claude
+        if not key and not backup:
+            raise RuntimeError("The agent has no Claude API key: add ANTHROPIC_API_KEY to .env and restart the stack.")
     env = {
         "HOME": HOME, "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "TZ": os.environ.get("TZ", "America/Los_Angeles"),
