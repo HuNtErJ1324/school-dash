@@ -518,14 +518,7 @@ export const api = {
   saveCookie: (name: string, cookie: string) =>
     request<SourceStatus>("PUT", `/api/sources/${name}/cookie`, { body: { cookie } }),
   /** null when nothing has been saved yet. */
-  board: async (name: string): Promise<SavedBoard | null> => {
-    try {
-      return await request<SavedBoard>("GET", `/api/boards/${name}`);
-    } catch (e) {
-      if (e instanceof HttpError && e.status === 404) return null;
-      throw e;
-    }
-  },
+  board: (name: string) => request<SavedBoard | null>("GET", `/api/boards/${name}`),
   saveBoard: (name: string, board: SavedBoard) => request<SavedBoard>("PUT", `/api/boards/${name}`, { body: board }),
 
   agent: () => request<AgentStatus>("GET", "/api/agent"),

@@ -66,7 +66,8 @@ def test_boards_save_and_load(tmp_path):
         "layouts": {"lg": [{"i": "up-next", "x": 0, "y": 0, "w": 8, "h": 12}]},
     }
     with make_client(tmp_path) as client:
-        assert client.get("/api/boards/default").status_code == 404
+        unsaved = client.get("/api/boards/default")  # not a 404: every first visit asks
+        assert unsaved.status_code == 200 and unsaved.json() is None
         saved = client.put("/api/boards/default", json=board).json()
         assert saved["widgets"] == board["widgets"] and saved["name"] == "default"
 

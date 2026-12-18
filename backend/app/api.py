@@ -277,11 +277,12 @@ def grades(request: Request, s: SessionDep, quarter: Quarter = None) -> Any:
     return out
 
 
-@router.get("/boards/{name}", response_model=BoardOut)
+@router.get("/boards/{name}", response_model=BoardOut | None)
 def get_board(name: BoardName, s: SessionDep) -> Any:
+    """The saved board, or null until there is one (the page then shows the default board)."""
     board = s.get(Board, name)
     if board is None:
-        raise HTTPException(404, f"no saved board named {name!r}")
+        return None
     return BoardOut(name=board.name, updated_at=board.updated_at, **board.data)
 
 
