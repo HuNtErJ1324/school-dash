@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin, type Rolldown } from "vite";
+import { defineConfig, loadEnv, type Plugin, type Rolldown } from "vite";
 
 const lib = (names: string[]) => new RegExp(`[\\\\/]node_modules[\\\\/](?:${names.join("|")})[\\\\/]`);
 
@@ -45,12 +45,17 @@ const LIBRARIES = [
   },
 ];
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), excalidrawFonts(), vizLibraries(), pageChunks(), precompress()],
-  // In dev, the API runs separately (backend/dev.py on :8765). In production FastAPI serves dist/.
-  server: { proxy: { "/api": "http://127.0.0.1:8765" } },
+  // In dev, the API runs separately (backend/dev.py, on DEV_PORT). In production FastAPI serves dist/.
+  server: { proxy: { "/api": `http://127.0.0.1:${devPort(mode)}` } },
   build: { rolldownOptions: { output: { codeSplitting: { groups: LIBRARIES } } } },
-});
+}));
+
+/** The port backend/dev.py listens on: DEV_PORT, from the environment or the repository's .env, as dev.py has it. */
+function devPort(mode: string): string {
+  return loadEnv(mode, fileURLToPath(new URL("..", import.meta.url)), "DEV_").DEV_PORT || "8765";
+}
 
 /**
  * index.html has the browser fetch the entry's chunks at once, but the page's own (pages.ts) only once the entry has

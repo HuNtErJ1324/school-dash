@@ -79,11 +79,14 @@ to `config/config.dev.yaml`: made-up demo items, no accounts needed. Unlike the 
 running runner (`python -m app.agent.runner`, which needs prime-agent and `ANTHROPIC_API_KEY`); the Docker
 setup is the easy way to have one.
 
+Port 8765 taken? Put `DEV_PORT=8766` in `.env`: `dev.py` listens there, and `npm run dev` sends `/api` there.
+(`PORT` in `.env` is the Docker dashboard's port, which neither of them uses.)
+
 ## Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest
-cd frontend && npm test && npm run build
+(cd backend && .venv/bin/python -m pytest)
+(cd frontend && npm test && npm run build)
 ```
 
 [CI](../.github/workflows/ci.yml) runs both, and builds the image and starts it as a fresh clone would: the
