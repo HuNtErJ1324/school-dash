@@ -1,7 +1,7 @@
 # The planner and tutor
 
-Turning it on is one line in `.env` (`ANTHROPIC_API_KEY=...`, then `docker compose up -d`; see the
-[README](../README.md#the-planner-and-tutor)). This page is what it does, and the optional extras.
+Turning it on is one line in `.env` (`ANTHROPIC_API_KEY=...`, then `docker compose up -d`; see [Set it up for
+your own courses](setup.md#the-planner-and-tutor)). This page is what it does, and the optional extras.
 
 The `agent` container runs prime-agent, an agent harness, built into the image, with its own persistent
 home (sessions and memory, in `data/agent-home/`), a workspace with instructions (`AGENTS.md`) and helpers

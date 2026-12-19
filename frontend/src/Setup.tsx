@@ -125,7 +125,23 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         </ol>
         <p className="quiet setup-foot">
           {setup.docker && "Everything the dashboard keeps is in data/, next to docker-compose.yml. "}
-          More in the README and docs/ (sources.md, agent.md, deploy.md).
+          More in docs/ (
+          <a href="https://github.com/HuNtErJ1324/school-dash/blob/main/docs/setup.md" target="_blank" rel="noreferrer">
+            setup.md
+          </a>
+          ,{" "}
+          <a href="https://github.com/HuNtErJ1324/school-dash/blob/main/docs/sources.md" target="_blank" rel="noreferrer">
+            sources.md
+          </a>
+          ,{" "}
+          <a href="https://github.com/HuNtErJ1324/school-dash/blob/main/docs/agent.md" target="_blank" rel="noreferrer">
+            agent.md
+          </a>
+          ,{" "}
+          <a href="https://github.com/HuNtErJ1324/school-dash/blob/main/docs/deploy.md" target="_blank" rel="noreferrer">
+            deploy.md
+          </a>
+          ).
         </p>
       </div>
     </dialog>
@@ -189,8 +205,15 @@ function Courses({ demo, setup, config, sources }: {
         ) : (
           <p>
             This demo runs on its own (<code>python -m app.demo</code>). For your own courses, start the dashboard with{" "}
-            <code>docker compose up</code> in the repository, or run it yourself with a config.yaml (README,
-            Development).
+            <code>docker compose up</code> in the repository, or run it yourself with a config.yaml (
+            <a
+              href="https://github.com/HuNtErJ1324/school-dash/blob/main/docs/development.md#run-from-source"
+              target="_blank"
+              rel="noreferrer"
+            >
+              docs/development.md
+            </a>
+            ).
           </p>
         )}
       </Part>

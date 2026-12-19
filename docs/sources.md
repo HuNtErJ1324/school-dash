@@ -1,9 +1,12 @@
 # Where the data comes from
 
-Each entry under `sources:` in `config/config.yaml` is one place the dashboard reads. The
-[quick start](../README.md#connect-your-courses) begins with a single `canvas_feed`; add more as you like,
+Each entry under `sources:` in `config/config.yaml` is one place the dashboard reads.
+[Setting it up](setup.md#connect-your-courses) begins with a single `canvas_feed`; add more as you like,
 and they're merged into one list. [config.example.yaml](../config/config.example.yaml) has a commented
 example of each. After editing the config, run `docker compose restart app`.
+
+I built it for my own courses at the University of Washington, so the sources speak UW's Canvas,
+Gradescope and CSE course sites, but any iCalendar feed works, and a new source is one module.
 
 | Source type | What it reads | Notes |
 |---|---|---|
